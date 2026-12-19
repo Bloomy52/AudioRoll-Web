@@ -14,6 +14,8 @@ function silenceUrl() {
 }
 
 export class Player extends EventTarget {
+  #starting = null; // A token while play() waits for the audio context, so a second call cannot start a second source.
+
   constructor(pcm, rate, { fadeOut = false } = {}) {
     super();
     this.rate = rate;
@@ -68,8 +70,11 @@ export class Player extends EventTarget {
   }
 
   async play() {
-    if (this.playing) return;
-    await this.unlock();
+    if (this.playing || this.#starting) return;
+    const token = this.#starting = {};
+    try { await this.unlock(); } catch (e) { if (this.#starting === token) this.#starting = null; throw e; }
+    if (this.#starting !== token) return; // Paused or destroyed while waiting.
+    this.#starting = null;
     if (this.offset >= this.duration - 0.05) this.offset = 0;
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffer;
@@ -91,6 +96,7 @@ export class Player extends EventTarget {
   }
 
   pause() {
+    this.#starting = null; // Cancels a start still waiting on the unlock.
     if (!this.playing) return;
     this.offset = this.position;
     this.#stop();
@@ -124,6 +130,7 @@ export class Player extends EventTarget {
   }
 
   destroy() {
+    this.#starting = null;
     if (this.playing) this.#stop();
     this.ctx?.close();
     this.ctx = null;
