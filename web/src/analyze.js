@@ -1,0 +1,19 @@
+import { MIN_SECONDS, MAX_SECONDS, TARGET_ANALYSIS_SECONDS, PROBE_SECONDS, PROBE_SAFETY } from './config.js';
+
+// Runs the analysis in a worker. onEstimate(seconds, clipSeconds) fires once the device has been timed.
+export function analyze(pcm, rate, onEstimate) {
+  const worker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const promise = new Promise((resolve, reject) => {
+    worker.onmessage = ({ data }) => {
+      if (data.type === 'estimate') onEstimate?.(data.seconds, data.clipSeconds);
+      else if (data.type === 'done') { worker.terminate(); resolve(data); }
+      else if (data.type === 'error') { worker.terminate(); reject(new Error(data.message)); }
+    };
+    worker.onerror = e => { worker.terminate(); reject(new Error(e.message || 'The analysis worker failed to start.')); };
+    worker.postMessage({
+      type: 'analyze', pcm, rate,
+      opts: { minSeconds: MIN_SECONDS, maxSeconds: MAX_SECONDS, targetSeconds: TARGET_ANALYSIS_SECONDS, probeSeconds: PROBE_SECONDS, safety: PROBE_SAFETY },
+    });
+  });
+  return { promise, cancel: () => worker.terminate() };
+}

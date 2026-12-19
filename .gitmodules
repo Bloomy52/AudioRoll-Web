@@ -1,0 +1,3 @@
+[submodule "vendor/AudioRoll"]
+	path = vendor/AudioRoll
+	url = https://github.com/Bloomy52/AudioRoll.git
