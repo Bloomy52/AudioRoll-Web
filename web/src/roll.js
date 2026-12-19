@@ -103,7 +103,8 @@ export class Roll {
         A[c] = Math.max(A[c], alpha);
       }
       for (let c = 0; c < keys; c++) {
-        const a = A[c], o = (row * W + c * REPLICATE) * 4;
+        // Rows are stored bottom-up, later time higher, as they appear on screen.
+        const a = A[c], o = ((g.rows - 1 - row) * W + c * REPLICATE) * 4;
         for (let r = 0; r < REPLICATE; r++) {
           px[o + r * 4] = a ? (R[c] / a) * 255 : 0; px[o + r * 4 + 1] = a ? (G[c] / a) * 255 : 0;
           px[o + r * 4 + 2] = a ? (B[c] / a) * 255 : 0; px[o + r * 4 + 3] = a * 255;
@@ -217,7 +218,7 @@ export class Roll {
         let left = r.x, right = r.x + r.w;
         if (!isBlack(k)) { if (k > this.first && isBlack(k - 1)) left += trim; if (k < this.last && isBlack(k + 1)) right -= trim; }
         left += 0.75; right -= 0.75;
-        x.drawImage(tex, (k - g.keyBase) * REPLICATE + 1, s0, 1, s1 - s0, left, yTop, right - left, yBottom - yTop);
+        x.drawImage(tex, (k - g.keyBase) * REPLICATE + 1, g.rows - s1, 1, s1 - s0, left, yTop, right - left, yBottom - yTop);
       }
     }
     // The future comes out of the dark at the top instead of being cut off.
