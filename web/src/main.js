@@ -1,134 +1,365 @@
-import { MIN_SECONDS, MAX_SECONDS, LOCKED_MODES, RELEASES_URL, CORE_VERSION } from './config.js';
+import { MIN_SECONDS, MAX_SECONDS, RELEASES_URL, REPO_URL, CORE_VERSION } from './config.js';
 import { decode, DecodeError } from './decode.js';
 import { analyze } from './analyze.js';
 import { Roll } from './roll.js';
 import { Player } from './player.js';
+import { fromFile, fromFolder, fromDrop } from './library.js';
+import { peaksOf, playbackGainDb, antiClipGain, playbackLevel } from './levels.js';
 
 const $ = id => document.getElementById(id);
-const el = Object.fromEntries(['file', 'idle', 'busy', 'error', 'player', 'transport', 'toolbar', 'roll', 'endcard', 'end-title', 'end-note',
-  'busy-title', 'busy-note', 'bar', 'bar-fill', 'error-text', 'retry', 'play', 'play-icon', 'stop', 'scrub', 'volume', 'vol-icon',
-  'time-now', 'time-total', 'colors', 'percussion', 'hint', 'title', 'facts', 'again', 'another', 'locked-chips', 'core-version']
-  .map(id => [id, $(id)]));
-
-const PLAY = 'M8 5v14l11-7z', PAUSE = 'M6 5h4v14H6zM14 5h4v14h-4z';
-let player = null, roll = null, raf = 0, job = null, token = 0;
-let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = MIN_SECONDS;
-
-document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECONDS));
-el['core-version'].textContent = CORE_VERSION;
-for (const name of LOCKED_MODES) {
-  const a = document.createElement('a');
-  a.className = 'toggle locked'; a.href = RELEASES_URL; a.rel = 'noopener';
-  a.title = `${name} is in the app`;
-  a.innerHTML = '<svg width="14" height="14" aria-hidden="true"><use href="#i-lock"/></svg>';
-  a.append(name);
-  el['locked-chips'].append(a);
-}
+const el = new Proxy({}, { get: (cache, id) => (cache[id] ??= $(id)) });
+// Shortcut labels as on a Mac; phones and tablets have no keyboard to press them on.
+const mac = /Mac/.test(navigator.platform || navigator.userAgent) && !matchMedia('(pointer: coarse)').matches;
+const DEFAULT_FALL = 1.0; // FallingView's starting fall.
 
 // Theme.clock and Theme.hz from the app: m:ss.d and "44.1 kHz".
-const fmt = s => { const t = Math.max(0, s), m = Math.floor(t / 60), r = t - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
-const hz = rate => (rate >= 1000 ? `${(rate / 1000).toFixed(rate % 1000 ? 2 : 0)} kHz`.replace(/(\.\d)0 kHz/, '$1 kHz') : `${rate} Hz`);
-const baseName = n => n.replace(/\.[^.]+$/, '');
-const slide = input => { input.style.setProperty('--p', `${(100 * input.value) / (input.max || 1)}%`); };
-const coarse = matchMedia('(pointer: coarse)').matches;
-function setHint() { el.hint.textContent = `${Math.round((roll?.fall ?? 1.2) * 1000)} ms ahead · ${coarse ? '' : 'scroll to zoom · '}drag to scrub`; }
-function setState(state) {
-  document.body.dataset.state = state;
-  el.idle.hidden = state !== 'idle';
-  el.busy.hidden = state !== 'decoding' && state !== 'analyzing';
-  el.error.hidden = state !== 'error';
-  const showing = state === 'ready' || state === 'ended';
-  el.player.hidden = !showing; el.transport.hidden = !showing;
-  el.endcard.hidden = state !== 'ended';
-  el.toolbar.hidden = !showing;
-  if (state === 'idle' || state === 'error') { el.title.textContent = state === 'idle' ? 'Welcome' : 'Choose a file'; el.facts.textContent = ''; }
-  if (showing) layout();
+const clock = s => { const t = Math.max(0, s), m = Math.floor(t / 60), r = t - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
+const hz = rate => (rate >= 1000 ? `${(rate / 1000).toFixed(rate % 1000 ? 2 : 0)} kHz` : `${rate} Hz`);
+const slide = input => input.style.setProperty('--p', `${(100 * (input.value - input.min)) / ((input.max - input.min) || 1)}%`);
+
+// ---- static text -----------------------------------------------------------------------------------------------
+document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECONDS));
+el['core-version'].textContent = CORE_VERSION;
+for (const id of ['get-app', 'end-get', 'releases']) el[id].href = RELEASES_URL;
+el['demo-source'].href = REPO_URL;
+el['open-file'].textContent = mac ? 'Open file ⌘O' : 'Open file';
+el['open-file'].title = mac ? '' : 'Ctrl+O';
+el['open-folder'].textContent = mac ? 'Open folder ⇧⌘O' : 'Open folder';
+el['open-folder'].title = `Scan a folder for audio and MIDI files.${mac ? '' : ' Ctrl+Shift+O'}`;
+if (!('webkitdirectory' in el.folder)) el['open-folder'].disabled = true;
+
+// ---- PillComboBox ----------------------------------------------------------------------------------------------
+class Combo {
+  constructor(host, { items, index = 0, label, title, onPick }) {
+    this.host = host; this.onPick = onPick; this.index = index; this.open = false;
+    host.innerHTML = '';
+    this.button = Object.assign(document.createElement('button'), { type: 'button', title: title || '' });
+    this.button.setAttribute('aria-haspopup', 'listbox');
+    this.button.setAttribute('aria-label', label);
+    const chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chev.setAttribute('class', 'chev'); chev.setAttribute('aria-hidden', 'true');
+    chev.innerHTML = '<use href="#i-chevron-down"/>';
+    this.popup = Object.assign(document.createElement('div'), { className: 'popup', hidden: true });
+    this.popup.setAttribute('role', 'listbox');
+    host.append(this.button, chev, this.popup);
+    this.setItems(items);
+    this.button.addEventListener('click', () => this.toggle(!this.open));
+    this.button.addEventListener('keydown', e => {
+      if (['ArrowDown', 'ArrowUp'].includes(e.key)) {
+        e.preventDefault();
+        if (!this.open) return this.toggle(true);
+        this.#move(e.key === 'ArrowDown' ? 1 : -1);
+      } else if (e.key === 'Escape' && this.open) { e.preventDefault(); this.toggle(false); }
+      else if ((e.key === 'Enter' || e.key === ' ') && this.open) { e.preventDefault(); this.#pick(this.hi); }
+    });
+    document.addEventListener('pointerdown', e => { if (this.open && !host.contains(e.target)) this.toggle(false); });
+  }
+  setItems(items) {
+    this.items = items.map(it => (typeof it === 'string' ? { label: it } : it));
+    this.popup.innerHTML = '';
+    this.options = this.items.map((it, i) => {
+      const o = Object.assign(document.createElement('button'), { type: 'button', className: 'option', disabled: !!it.disabled, title: it.title || '' });
+      o.setAttribute('role', 'option');
+      o.append(it.label);
+      if (it.tag) o.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: it.tag }));
+      o.addEventListener('click', () => this.#pick(i));
+      o.addEventListener('pointerenter', () => this.#highlight(i));
+      this.popup.append(o);
+      return o;
+    });
+    this.set(Math.min(this.index, this.items.length - 1));
+  }
+  set(index) {
+    this.index = index;
+    this.button.textContent = this.items[index]?.label ?? '';
+    this.options.forEach((o, i) => { o.classList.toggle('current', i === index); o.setAttribute('aria-selected', String(i === index)); });
+  }
+  toggle(open) {
+    this.open = open; this.popup.hidden = !open; this.host.classList.toggle('open', open);
+    this.button.setAttribute('aria-expanded', String(open));
+    if (open) this.#highlight(this.index);
+  }
+  #highlight(i) { this.hi = i; this.options.forEach((o, j) => o.classList.toggle('highlighted', j === i)); }
+  #move(step) {
+    let i = this.hi;
+    for (let n = 0; n < this.items.length; n++) { i = (i + step + this.items.length) % this.items.length; if (!this.items[i].disabled) break; }
+    this.#highlight(i);
+  }
+  #pick(i) {
+    if (this.items[i]?.disabled) return;
+    this.toggle(false); this.button.focus();
+    if (i !== this.index) { this.set(i); this.onPick?.(i); }
+  }
 }
 
-// ---- progress -------------------------------------------------------------------------------------------------
-let progressTimer = 0;
-function startProgress(title, note) {
-  clearInterval(progressTimer);
-  el['busy-title'].textContent = title; el['busy-note'].textContent = note;
-  el.bar.classList.add('indeterminate'); el.bar.removeAttribute('aria-valuenow'); el['bar-fill'].style.width = '';
-}
-// The analysis has no progress callback, so the bar follows the device-timed estimate and never reaches the end early.
-function paceProgress(estimateSeconds) {
-  clearInterval(progressTimer);
-  const t0 = performance.now(), est = Math.max(1.5, estimateSeconds);
-  el.bar.classList.remove('indeterminate');
-  const step = () => {
-    const x = (performance.now() - t0) / 1000 / est;
-    const p = x < 1 ? 0.9 * x : 0.9 + 0.09 * (1 - Math.exp(-(x - 1) * 1.5));
-    el['bar-fill'].style.width = `${(p * 100).toFixed(1)}%`;
-    el.bar.setAttribute('aria-valuenow', String(Math.round(p * 100)));
-  };
-  step(); progressTimer = setInterval(step, 200);
-  el['busy-note'].textContent = estimateSeconds >= 3 ? `About ${Math.round(estimateSeconds)} seconds on this device. Everything stays here.` : 'Almost there. Everything stays on this device.';
+// ---- state -----------------------------------------------------------------------------------------------------
+let library = null, sceneFilter = -1, kindFilter = '', textFilter = '';
+let current = null;            // { scene, id }
+let phase = 'idle';            // idle | loading | analysing | ready | ended | error
+let player = null, roll = null, job = null, token = 0, raf = 0;
+let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = MIN_SECONDS;
+let peaks = null, autoGainDb = 0, clipGain = 1, autoVolume = true, repeat = false, showWaveform = false;
+let facts = { channels: 2, rate: 0 };
+let exportChosen = false;
+
+const entryOf = sel => library?.scenes[sel.scene]?.entries[sel.id];
+const manyScenes = () => (library?.scenes.length ?? 0) > 1;
+
+function setStatus(text, error = false) {
+  el.status.textContent = text;
+  el['status-dot'].hidden = !text;
+  el['status-line'].classList.toggle('error', error);
 }
 
-// ---- flow -----------------------------------------------------------------------------------------------------
+// ---- sidebar ---------------------------------------------------------------------------------------------------
+const sceneCombo = new Combo(el['scene-combo'], { items: ['All folders'], label: 'Folder', onPick: i => { sceneFilter = i - 1; renderList(); } });
+
+function renderLibrary() {
+  const loaded = !!library;
+  for (const id of ['lib-head', 'search', 'kinds']) el[id].hidden = !loaded;
+  el['lib-empty'].hidden = loaded;
+  el['tab-export'].disabled = !loaded;
+  if (!loaded) return renderList();
+  const all = library.scenes.flatMap(s => s.entries);
+  const audio = all.filter(e => e.kind === 'audio').length, midi = all.length - audio;
+  el['lib-name'].textContent = library.name;
+  el['lib-count'].textContent = `${all.length} ${all.length === 1 ? 'item' : 'items'}`;
+  el['lib-info'].hidden = !library.folder;
+  el['lib-info'].textContent = library.scenes.length === 1 ? '1 folder' : `${library.scenes.length} folders`;
+  el['scene-combo'].hidden = !manyScenes();
+  sceneCombo.setItems(['All folders', ...library.scenes.map(s => s.name)]);
+  sceneCombo.set(sceneFilter + 1);
+  const counts = { '': all.length, audio, midi };
+  for (const b of el.kinds.children) b.textContent = `${{ '': 'All', audio: 'Audio', midi: 'MIDI' }[b.dataset.kind]} ${counts[b.dataset.kind]}`;
+  renderList();
+}
+
+function renderList() {
+  const list = el.list;
+  list.innerHTML = '';
+  for (const b of el.kinds.children) { const on = b.dataset.kind === kindFilter; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); }
+  if (!library) { list.hidden = true; el.nothing.hidden = true; return; }
+  const needle = textFilter.trim().toLowerCase();
+  let shown = 0;
+  library.scenes.forEach((scene, s) => {
+    if (sceneFilter >= 0 && s !== sceneFilter) return;
+    for (const entry of scene.entries) {
+      if (kindFilter && entry.kind !== kindFilter) continue;
+      if (needle && !entry.name.toLowerCase().includes(needle) && !entry.set.toLowerCase().includes(needle)) continue;
+      const row = document.createElement('button');
+      row.type = 'button';
+      row.className = `item ${entry.kind}`;
+      row.setAttribute('role', 'option');
+      const selected = current && current.scene === s && current.id === entry.id;
+      row.classList.toggle('selected', !!selected);
+      row.setAttribute('aria-selected', String(!!selected));
+      const what = entry.set || (entry.kind === 'midi' ? 'MIDI' : 'Audio');
+      row.innerHTML = '<i class="mark"></i><span class="text"><span class="name"></span><span class="what"></span></span><span class="num"></span>';
+      row.querySelector('.name').textContent = entry.name;
+      row.querySelector('.what').textContent = manyScenes() && sceneFilter < 0 ? `${scene.name} · ${what}` : what;
+      row.querySelector('.num').textContent = `#${entry.id + 1}`;
+      row.addEventListener('click', () => selectEntry(s, entry.id));
+      list.append(row);
+      shown++;
+    }
+  });
+  list.hidden = !shown;
+  el.nothing.hidden = !!shown;
+}
+
+function showTab(exportTab) {
+  exportChosen = exportTab;
+  const showExport = exportChosen && !!library;
+  el.library.hidden = showExport; el.export.hidden = !showExport;
+  el['tab-library'].classList.toggle('on', !showExport); el['tab-library'].setAttribute('aria-selected', String(!showExport));
+  el['tab-export'].classList.toggle('on', showExport); el['tab-export'].setAttribute('aria-selected', String(showExport));
+}
+el['tab-library'].addEventListener('click', () => showTab(false));
+el['tab-export'].addEventListener('click', () => showTab(true));
+el.search.addEventListener('input', () => { textFilter = el.search.value; renderList(); });
+el.search.addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'Enter') el.search.blur(); });
+for (const b of el.kinds.children) b.addEventListener('click', () => { kindFilter = b.dataset.kind; renderList(); });
+
+function openLibrary(lib, label) {
+  if (!lib || lib.empty) { setStatus(`Could not open ${label}: no supported audio or MIDI files were found in this folder`, true); return; }
+  reset();
+  library = lib; sceneFilter = -1; kindFilter = ''; textFilter = ''; el.search.value = ''; current = null;
+  const all = lib.scenes.flatMap(s => s.entries), audio = all.filter(e => e.kind === 'audio').length;
+  let summary = `Opened ${lib.name}: ${audio} audio, ${all.length - audio} MIDI`;
+  if (lib.folder) summary += ` in ${lib.scenes.length === 1 ? '1 folder' : `${lib.scenes.length} folders`}`;
+  setStatus(summary);
+  renderLibrary();
+  setPhase('idle');
+  // A single file plays at once; a folder waits for a pick, as in the app.
+  if (!lib.folder) selectEntry(0, 0);
+}
+
+// ---- main column -----------------------------------------------------------------------------------------------
+new Combo(el['analysis-combo'], {
+  label: 'Audio note analysis', index: 1,
+  title: 'Detailed notes reduces overtones and noise. Fast analysis and Acoustic events are in the desktop app, with Basic Pitch on macOS.',
+  items: [{ label: 'Fast analysis', disabled: true, tag: 'App' }, { label: 'Detailed notes' }, { label: 'Acoustic events', disabled: true, tag: 'App' }],
+});
+const colourCombo = new Combo(el['colour-combo'], {
+  label: 'Colour by', items: ['Colour by pitch', 'Colour by stereo'],
+  onPick: i => { if (roll) { roll.setColorMode(i ? 'stereo' : 'pitch'); dirty = true; } },
+});
+
+function describe() {
+  const entry = current && entryOf(current);
+  if (!entry) return '';
+  const parts = [entry.kind === 'midi' ? 'MIDI' : 'Audio'];
+  if (entry.set) parts.push(entry.set);
+  if (player) {
+    parts.push(hz(facts.rate), `${facts.channels} ${facts.channels === 1 ? 'channel' : 'channels'}`, clock(player.duration));
+    if (truncated) parts.push(`first ${Math.round(clipSeconds)} s of the file`);
+  }
+  return parts.join(', ');
+}
+
+function setHint() {
+  el.hint.textContent = `${Math.round((roll?.fall ?? DEFAULT_FALL) * 1000)} ms ahead · ${matchMedia('(pointer: coarse)').matches ? '' : 'scroll to zoom · '}drag to scrub`;
+}
+
+function setPhase(next, message = '') {
+  phase = next;
+  document.body.dataset.state = next;
+  const stream = next === 'analysing' || next === 'ready' || next === 'ended';
+  const entry = current && entryOf(current);
+  el.title.textContent = entry ? entry.name : (library ? 'Choose a file' : 'Welcome');
+  el.facts.textContent = describe();
+  el.facts.hidden = !el.facts.textContent;
+
+  el.toolbar.hidden = !stream; el.hint.hidden = !stream;
+  el.player.hidden = !stream;
+  el.analysing.hidden = next !== 'analysing';
+  el.endcard.hidden = next !== 'ended';
+  el.busy.hidden = next !== 'loading';
+  el.empty.hidden = stream || next === 'loading';
+  el.empty.classList.toggle('error', next === 'error');
+  el['empty-use'].setAttribute('href', next === 'error' ? '#i-warning' : '#i-notes');
+  el['empty-note'].hidden = next === 'error';
+  el['empty-text'].textContent = next === 'error' ? message
+    : library ? 'Pick an audio or MIDI file from the library.'
+    : `Drop an audio or MIDI file, or folder here, or press ${mac ? '⌘O.' : 'Ctrl+O.'}`;
+  el.waveform.hidden = !(stream && showWaveform);
+
+  const canPlay = !!player && stream;
+  document.body.classList.toggle('can-play', canPlay);
+  for (const id of ['play', 'stop', 'scrub']) el[id].disabled = !canPlay;
+  if (!player) {
+    el['time-now'].textContent = clock(0); el['time-total'].textContent = `of ${clock(0)}`;
+    el.scrub.value = '0'; slide(el.scrub);
+  }
+  syncAutoVolume();
+  setHint();
+  if (stream) layout();
+}
+
+// ---- loading ---------------------------------------------------------------------------------------------------
 function reset() {
   token++;
   job?.cancel(); job = null;
-  cancelAnimationFrame(raf); clearInterval(progressTimer);
-  player?.destroy(); player = null; roll = null;
+  cancelAnimationFrame(raf); raf = 0;
+  player?.destroy(); player = null; roll = null; peaks = null; autoGainDb = 0; clipGain = 1;
 }
-function fail(message) { reset(); el['error-text'].textContent = message; setState('error'); }
 
-async function handleFile(file) {
+function fail(entry, message, statusText) {
+  reset();
+  setStatus(statusText || `Could not load ${entry.name}: ${message}`, true);
+  setPhase('error', statusText || message);
+}
+
+async function selectEntry(scene, id) {
   reset();
   const mine = token;
+  current = { scene, id };
+  renderList();
+  const entry = entryOf(current);
+  if (entry.kind === 'midi') {
+    fail(entry, '', `${entry.name} is a MIDI file. MIDI files play in the desktop app; the web demo listens to audio.`);
+    return;
+  }
+  el['busy-text'].textContent = `Loading ${entry.name}…`;
+  setPhase('loading');
   try {
-    setState('decoding');
-    el.title.textContent = baseName(file.name); el.facts.textContent = '';
-    startProgress('Reading your file…', 'Everything stays on this device.');
-    const { pcm, rate } = await decode(file, MAX_SECONDS);
+    const { pcm, rate, channels } = await decode(entry.file, MAX_SECONDS);
     if (mine !== token) return;
     const decoded = pcm.length / 2 / rate;
     if (decoded < 1) throw new DecodeError('That clip is too short to show. Try a longer one.');
-    setState('analyzing');
-    startProgress('Listening to the notes…', 'Timing your device…');
-    job = analyze(pcm, rate, (seconds, clip) => { if (mine === token) paceProgress(seconds); });
+    facts = { rate, channels };
+    el['analysing-text'].textContent = 'Finding notes…';
+    el['analysing-note'].textContent = '';
+    job = analyze(pcm, rate, (seconds, clip) => {
+      if (mine !== token) return;
+      // The clip length is known once the device is timed: playback starts being available then, as in the app,
+      // where the sound plays while its analysis runs.
+      startPlayer(pcm, rate, clip, decoded);
+      el['analysing-note'].textContent = seconds >= 3 ? `About ${Math.round(seconds)} seconds on this device` : '';
+    });
     const result = await job.promise;
     if (mine !== token) return;
-    clipSeconds = result.clipSeconds;
-    truncated = clipSeconds >= MAX_SECONDS - 0.05 || decoded > clipSeconds + 0.05;
-    clearInterval(progressTimer);
-    console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
-
-    const trimmed = pcm.slice(0, Math.floor(clipSeconds * rate) * 2);
-    player = new Player(trimmed, rate, { fadeOut: truncated });
+    if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded);
+    console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${result.clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
     roll = new Roll(el.roll, result.grid);
-    player.addEventListener('state', syncTransport);
-    player.addEventListener('ended', () => showEnd());
-    el.scrub.max = String(player.duration); el.scrub.value = '0'; slide(el.scrub);
-    el['time-total'].textContent = `of ${fmt(player.duration)}`;
-    el.facts.textContent = `Audio, ${hz(rate)}, ${fmt(player.duration)}${truncated ? ' (first ' + Math.round(clipSeconds) + ' s of the file)' : ''}`;
-    player.setVolume(Number(el.volume.value));
-    view = 0; dirty = true; lastFrame = 0;
-    el.colors.textContent = 'Colour by pitch'; el.percussion.classList.add('on'); el.percussion.setAttribute('aria-pressed', 'true'); setHint();
-    setState('ready');
-    syncTransport();
-    raf = requestAnimationFrame(frame);
+    roll.setFall(DEFAULT_FALL);
+    roll.setColorMode(colourCombo.index ? 'stereo' : 'pitch');
+    roll.setPercussion(el.percussion.classList.contains('on'));
+    dirty = true;
+    setPhase(phase === 'ended' ? 'ended' : 'ready');
   } catch (e) {
     if (mine !== token) return;
     console.error(e);
-    fail(e instanceof DecodeError ? e.message : `That didn't work: ${e.message}`);
+    fail(entry, e instanceof DecodeError ? e.message : `That didn't work: ${e.message}`);
   }
+}
+
+function startPlayer(pcm, rate, clip, decoded) {
+  clipSeconds = clip;
+  truncated = clipSeconds >= MAX_SECONDS - 0.05 || decoded > clipSeconds + 0.05;
+  const trimmed = pcm.slice(0, Math.floor(clipSeconds * rate) * 2);
+  peaks = peaksOf(trimmed);
+  autoGainDb = playbackGainDb(trimmed, rate);
+  clipGain = antiClipGain(trimmed);
+  player = new Player(trimmed, rate, { fadeOut: truncated });
+  player.repeat = repeat;
+  player.setVolume(Number(el.volume.value));
+  applyLevel();
+  player.addEventListener('state', syncTransport);
+  player.addEventListener('ended', () => { if (!repeat) setPhase('ended', ''); showEnd(); });
+  el.scrub.max = String(player.duration); el.scrub.value = '0'; slide(el.scrub);
+  el['time-total'].textContent = `of ${clock(player.duration)}`;
+  view = 0; lastFrame = 0; dirty = true;
+  setStatus(`${entryOf(current).name} ready — ${rate} Hz, ${player.duration.toFixed(1)} s`);
+  setPhase('analysing');
+  syncTransport();
+  raf = requestAnimationFrame(frame);
 }
 
 function showEnd() {
   const cap = Math.round(clipSeconds);
   el['end-title'].textContent = truncated ? `That's ${cap} seconds. Get the full app.` : 'That’s the whole clip. Get the full app.';
-  el['end-note'].textContent = truncated ? 'The app analyzes the whole file and has more modes: Fast, AER, lead vocal, MIDI, video export and more.' : 'The app handles whole albums and has more modes.';
-  setState('ended');
+  el['end-note'].textContent = truncated
+    ? 'The app analyzes the whole file, with Fast analysis, Acoustic events, MIDI, video export and more.'
+    : 'The app opens whole folders, with more analysis modes, MIDI and video export.';
 }
 
-// ---- frame loop -----------------------------------------------------------------------------------------------
+// ---- auto volume (TransportBar's Auto volume toggle) -----------------------------------------------------------
+function applyLevel() { player?.setLevel(playbackLevel(autoVolume ? 10 ** (autoGainDb / 20) : 1, clipGain)); }
+function syncAutoVolume() {
+  const b = el['auto-volume'];
+  const signed = `${autoGainDb < 0 ? '−' : '+'}${Math.abs(autoGainDb).toFixed(1)} dB`;
+  b.hidden = !player || Math.abs(autoGainDb) < 0.05;
+  b.textContent = compact ? signed : `Auto volume ${signed}`;
+  b.title = `Auto volume adjusts playback by ${signed}.`;
+  b.classList.toggle('on', autoVolume); b.setAttribute('aria-pressed', String(autoVolume));
+}
+el['auto-volume'].addEventListener('click', () => { autoVolume = !autoVolume; applyLevel(); syncAutoVolume(); });
+
+// ---- frame loop ------------------------------------------------------------------------------------------------
 function frame(now) {
   raf = requestAnimationFrame(frame);
-  if (!roll || !player) return;
+  if (!player) return;
   const dt = lastFrame ? Math.min(0.05, (now - lastFrame) / 1000) : 0;
   lastFrame = now;
   player.tick();
@@ -141,54 +372,101 @@ function frame(now) {
     view = Math.abs(err) > 0.1 ? target : paced + err * (1 - Math.exp(-dt / 0.3));
   } else view = Math.abs(target - view) < 1e-4 ? target : view + (target - view) * (1 - Math.exp(-dt * 18));
   if (view !== before || dirty) {
-    roll.render(view);
+    roll?.render(view);
+    if (showWaveform) drawWaveform();
     dirty = false;
     if (!scrubbing) { el.scrub.value = String(player.position); slide(el.scrub); }
-    el['time-now'].textContent = fmt(player.position);
+    el['time-now'].textContent = clock(player.position);
   }
 }
 
-// ---- sizing ---------------------------------------------------------------------------------------------------
+// ---- Waveform.qml ----------------------------------------------------------------------------------------------
+function drawWaveform() {
+  const c = el.waveform, r = c.getBoundingClientRect(), dpr = Math.min(devicePixelRatio || 1, 2);
+  if (!peaks || r.width < 20) return;
+  if (c.width !== Math.round(r.width * dpr)) { c.width = Math.round(r.width * dpr); c.height = Math.round(r.height * dpr); }
+  const x = c.getContext('2d'), w = r.width - 12, h = r.height - 12, n = peaks.length, step = w / n, mid = 6 + h / 2;
+  x.setTransform(dpr, 0, 0, dpr, 0, 0);
+  x.clearRect(0, 0, r.width, r.height);
+  const progress = player && player.duration > 0 ? Math.min(1, player.position / player.duration) : 0;
+  const bar = Math.max(1, step - 1);
+  for (const lit of [false, true]) {
+    x.save();
+    x.beginPath(); x.rect(6, 6, lit ? w * progress : w, h); x.clip();
+    x.fillStyle = lit ? '#ffd15c' : '#4a5fc4';
+    for (let i = 0; i < n; i++) { const bh = Math.max(1.5, peaks[i] ** 0.8 * (h - 6)); x.fillRect(6 + i * step, mid - bh / 2, bar, bh); }
+    x.restore();
+  }
+  if (player) { x.fillStyle = '#6fe3d4'; x.fillRect(6 + w * progress - 1, 6, 2, h); }
+}
+let waveScrub = false, waveResume = false;
+const waveSeek = e => { const r = el.waveform.getBoundingClientRect(); player.seek(Math.max(0, Math.min(1, (e.clientX - r.left - 6) / (r.width - 12))) * player.duration); view = player.position; dirty = true; };
+el.waveform.addEventListener('pointerdown', e => {
+  if (!player) return;
+  if (phase === 'ended') setPhase('ready');
+  waveScrub = true; waveResume = player.playing; player.pause(); el.waveform.setPointerCapture(e.pointerId); waveSeek(e);
+});
+el.waveform.addEventListener('pointermove', e => { if (waveScrub) waveSeek(e); });
+const endWave = () => { if (!waveScrub) return; waveScrub = false; if (waveResume) player.play(); };
+el.waveform.addEventListener('pointerup', endWave); el.waveform.addEventListener('pointercancel', endWave);
+
+// ---- sizing ----------------------------------------------------------------------------------------------------
+let compact = false;
 function layout() {
+  const wasCompact = compact;
+  compact = el.transport.getBoundingClientRect().width < 820;
+  el.transport.classList.toggle('compact', compact);
+  if (compact !== wasCompact) syncAutoVolume();
   if (!roll || el.player.hidden) return;
   const r = el.player.getBoundingClientRect();
   if (r.width < 10 || r.height < 10) return;
-  roll.resize(Math.round(r.width), Math.round(r.height), Math.min(window.devicePixelRatio || 1, 2));
-  el.endcard.style.setProperty('--kb', `${roll.kbH}px`);
+  roll.resize(Math.round(r.width - 2), Math.round(r.height - 2), Math.min(window.devicePixelRatio || 1, 2));
   dirty = true;
 }
 new ResizeObserver(layout).observe(el.player);
+new ResizeObserver(layout).observe(el.transport);
+new ResizeObserver(() => { dirty = true; }).observe(el.waveform);
 
-// ---- transport ------------------------------------------------------------------------------------------------
+// ---- transport -------------------------------------------------------------------------------------------------
 function syncTransport() {
-  const playing = player?.playing;
+  const playing = !!player?.playing;
   el['play-icon'].setAttribute('href', playing ? '#i-pause' : '#i-play');
+  el.play.classList.toggle('playing', playing);
   el.play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   dirty = true;
 }
-el.play.addEventListener('click', async () => {
+async function togglePlay() {
   if (!player) return;
-  if (document.body.dataset.state === 'ended') { setState('ready'); player.seek(0); }
+  if (phase === 'ended') { setPhase(roll ? 'ready' : 'analysing'); player.seek(0); view = 0; }
   try { player.playing ? player.pause() : await player.play(); } catch (e) { console.error(e); }
+}
+el.play.addEventListener('click', togglePlay);
+el.stop.addEventListener('click', () => {
+  if (!player) return;
+  if (phase === 'ended') setPhase(roll ? 'ready' : 'analysing');
+  player.pause(); player.seek(0); view = 0; dirty = true;
 });
 let scrubbing = false, wasPlaying = false;
-el.scrub.addEventListener('pointerdown', () => { scrubbing = true; wasPlaying = player.playing; player.pause(); });
-el.scrub.addEventListener('input', () => { slide(el.scrub); player.seek(Number(el.scrub.value)); view = player.position; dirty = true; });
+el.scrub.addEventListener('pointerdown', () => { if (!player) return; scrubbing = true; wasPlaying = player.playing; player.pause(); if (phase === 'ended') setPhase(roll ? 'ready' : 'analysing'); });
+el.scrub.addEventListener('input', () => { slide(el.scrub); player?.seek(Number(el.scrub.value)); view = player?.position ?? 0; dirty = true; });
 const endScrub = () => { if (!scrubbing) return; scrubbing = false; if (wasPlaying && player.position < player.duration - 0.1) player.play(); };
 el.scrub.addEventListener('pointerup', endScrub); el.scrub.addEventListener('pointercancel', endScrub);
-el.again.addEventListener('click', () => { setState('ready'); player.seek(0); view = 0; player.play(); });
-el.another.addEventListener('click', () => { reset(); setState('idle'); });
-el.retry.addEventListener('click', () => { reset(); setState('idle'); });
-el.colors.addEventListener('click', () => {
-  const stereo = roll.colorMode !== 'stereo';
-  roll.setColorMode(stereo ? 'stereo' : 'pitch');
-  el.colors.textContent = stereo ? 'Colour by stereo' : 'Colour by pitch'; dirty = true;
+el.again.addEventListener('click', () => { setPhase(roll ? 'ready' : 'analysing'); player.seek(0); view = 0; player.play(); });
+el.loop.addEventListener('click', () => {
+  repeat = !repeat;
+  if (player) player.repeat = repeat;
+  el.loop.classList.toggle('on', repeat); el.loop.setAttribute('aria-pressed', String(repeat));
 });
 el.percussion.addEventListener('click', () => {
-  const on = !roll.showPercussion;
-  roll.setPercussion(on); el.percussion.classList.toggle('on', on); el.percussion.setAttribute('aria-pressed', String(on)); dirty = true;
+  const on = !el.percussion.classList.contains('on');
+  el.percussion.classList.toggle('on', on); el.percussion.setAttribute('aria-pressed', String(on));
+  roll?.setPercussion(on); dirty = true;
 });
-el.stop.addEventListener('click', () => { if (!player) return; if (document.body.dataset.state === 'ended') setState('ready'); player.pause(); player.seek(0); view = 0; dirty = true; });
+el['waveform-toggle'].addEventListener('click', () => {
+  showWaveform = !showWaveform;
+  el['waveform-toggle'].classList.toggle('on', showWaveform); el['waveform-toggle'].setAttribute('aria-pressed', String(showWaveform));
+  setPhase(phase);
+});
 el.volume.addEventListener('input', () => {
   const v = Number(el.volume.value); slide(el.volume); player?.setVolume(v);
   el['vol-icon'].setAttribute('href', v > 0 ? '#i-volume' : '#i-mute');
@@ -198,7 +476,8 @@ slide(el.volume);
 // Drag on the roll to scrub (pull down to play forward, as in the app); wheel to zoom; double-click to reset zoom.
 let dragging = false, dragY = 0, resume = false;
 el.roll.addEventListener('pointerdown', e => {
-  if (!roll || e.offsetY > roll.hitY) return;
+  if (!roll || !player || e.offsetY > roll.hitY) return;
+  if (phase === 'ended') setPhase('ready');
   dragging = true; dragY = e.clientY; resume = player.playing; player.pause();
   el.roll.setPointerCapture(e.pointerId);
 });
@@ -208,21 +487,43 @@ el.roll.addEventListener('pointermove', e => {
 });
 const endDrag = () => { if (!dragging) return; dragging = false; if (resume && player.position < player.duration - 0.1) player.play(); };
 el.roll.addEventListener('pointerup', endDrag); el.roll.addEventListener('pointercancel', endDrag);
-el.roll.addEventListener('wheel', e => { e.preventDefault(); roll.setFall(roll.fall * 0.88 ** (-e.deltaY / (e.deltaMode ? 3 : 40))); setHint(); dirty = true; }, { passive: false });
-el.roll.addEventListener('dblclick', () => { roll.setFall(1.2); setHint(); dirty = true; });
+el.roll.addEventListener('wheel', e => { if (!roll) return; e.preventDefault(); roll.setFall(roll.fall * 0.88 ** (-e.deltaY / (e.deltaMode ? 3 : 40))); setHint(); dirty = true; }, { passive: false });
+el.roll.addEventListener('dblclick', () => { if (!roll) return; roll.setFall(DEFAULT_FALL); setHint(); dirty = true; });
+
+// Main.qml's shortcuts: Space plays, ⌘O / Ctrl+O opens a file, ⇧⌘O / Ctrl+Shift+O a folder. Arrows step 5 s.
 window.addEventListener('keydown', e => {
-  if (!player || e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
-  if (e.code === 'Space') { e.preventDefault(); el.play.click(); }
-  else if (e.code === 'ArrowLeft') player.seek(player.position - 5);
-  else if (e.code === 'ArrowRight') player.seek(player.position + 5);
+  const mod = mac ? e.metaKey : e.ctrlKey;
+  if (mod && e.code === 'KeyO') { e.preventDefault(); (e.shiftKey ? el.folder : el.file).click(); return; }
+  const typing = e.target instanceof HTMLInputElement && e.target.type !== 'range';
+  if (typing || !player || e.target.closest?.('.combo')) return;
+  if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+  else if (e.code === 'ArrowLeft' && e.target === document.body) player.seek(player.position - 5);
+  else if (e.code === 'ArrowRight' && e.target === document.body) player.seek(player.position + 5);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) player?.pause(); });
 
-// ---- file input -----------------------------------------------------------------------------------------------
-el.file.addEventListener('change', () => { const f = el.file.files[0]; el.file.value = ''; if (f) handleFile(f); });
-for (const type of ['dragenter', 'dragover']) window.addEventListener(type, e => { e.preventDefault(); if (document.body.dataset.state === 'idle') document.body.classList.add('dragging'); });
-for (const type of ['dragleave', 'drop']) window.addEventListener(type, e => { e.preventDefault(); document.body.classList.remove('dragging'); });
-window.addEventListener('drop', e => { const f = e.dataTransfer?.files?.[0]; if (f && document.body.dataset.state === 'idle') handleFile(f); });
+// ---- opening ---------------------------------------------------------------------------------------------------
+el['open-file'].addEventListener('click', () => el.file.click());
+el['open-folder'].addEventListener('click', () => el.folder.click());
+el.file.addEventListener('change', () => { const f = el.file.files[0]; el.file.value = ''; if (f) openLibrary(fromFile(f), f.name); });
+el.folder.addEventListener('change', () => {
+  const files = [...el.folder.files]; el.folder.value = '';
+  if (!files.length) return;
+  const items = files.map(file => ({ file, path: file.webkitRelativePath || file.name }));
+  openLibrary(fromFolder(items) || { empty: true }, items[0].path.split('/')[0]);
+});
+for (const type of ['dragenter', 'dragover']) window.addEventListener(type, e => { e.preventDefault(); document.body.classList.add('dragging'); });
+for (const type of ['dragleave', 'drop']) window.addEventListener(type, e => { e.preventDefault(); if (type === 'drop' || !e.relatedTarget) document.body.classList.remove('dragging'); });
+window.addEventListener('drop', async e => {
+  if (!e.dataTransfer) return;
+  const name = e.dataTransfer.files?.[0]?.name || 'that';
+  try { const lib = await fromDrop(e.dataTransfer); if (lib) openLibrary(lib, lib.name || name); }
+  catch (err) { console.error(err); setStatus(`Could not open ${name}: ${err.message}`, true); }
+});
 
 // Test hook: lets the browser tests load a file without a picker.
-window.__audioroll = { handleFile };
+window.__audioroll = { handleFile: f => openLibrary(fromFile(f), f.name) };
+
+renderLibrary();
+showTab(false);
+setPhase('idle');

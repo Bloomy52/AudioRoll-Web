@@ -28,12 +28,19 @@ export class Player extends EventTarget {
     this.pcm = pcm;
     this.ctx = null;
     this.buffer = null;
-    this.volume = 1;
+    this.volume = 0.8; // The app's starting volume.
+    this.level = 1;    // Auto volume and anti-clipping, as one gain.
+    this.repeat = false;
   }
 
   setVolume(v) {
     this.volume = v;
-    if (this.master) this.master.gain.value = v;
+    if (this.master) this.master.gain.value = v * this.level;
+  }
+
+  setLevel(level) {
+    this.level = level;
+    this.setVolume(this.volume);
   }
 
   // Must run inside the user's tap: resumes the context and unlocks iOS audio.
@@ -45,7 +52,7 @@ export class Player extends EventTarget {
       this.silent.loop = true;
       this.gain = this.ctx.createGain();   // The end-of-clip fade.
       this.master = this.ctx.createGain(); // The volume slider.
-      this.master.gain.value = this.volume;
+      this.master.gain.value = this.volume * this.level;
       this.gain.connect(this.master);
       this.master.connect(this.ctx.destination);
       const buffer = this.ctx.createBuffer(2, this.frames, this.rate);
@@ -118,6 +125,12 @@ export class Player extends EventTarget {
   }
 
   #finish() {
+    if (this.repeat) { // Loop: straight back to the start, as the app's repeat does.
+      this.#stop();
+      this.offset = 0;
+      this.play();
+      return;
+    }
     this.offset = this.duration;
     this.#stop();
     this.dispatchEvent(new Event('ended'));
