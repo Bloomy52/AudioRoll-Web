@@ -4,7 +4,6 @@ export const MAX_SECONDS = 60;            // Only for devices that pass the prob
 export const TARGET_ANALYSIS_SECONDS = 15; // Extend to MAX_SECONDS only if the projected analysis stays under this.
 export const PROBE_SECONDS = 3;           // Length of the timing probe run before the real analysis.
 export const PROBE_SAFETY = 1.3;          // The probe may land on a quiet intro; pad its extrapolation.
-export const MAX_FILE_BYTES_NO_WORKERFS = 200 * 1024 * 1024; // MEMFS fallback guard.
 export const FADE_OUT_SECONDS = 1.5;
 
 export const REPO_URL = 'https://github.com/Bloomy52/AudioRoll-Web';

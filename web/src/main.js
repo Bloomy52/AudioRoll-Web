@@ -76,6 +76,7 @@ async function handleFile(file) {
     const { pcm, rate } = await decode(file, MAX_SECONDS);
     if (mine !== token) return;
     const decoded = pcm.length / 2 / rate;
+    if (decoded < 1) throw new DecodeError('That clip is too short to show. Try a longer one.');
     setState('analyzing');
     startProgress('Listening to the notes…', 'Timing your device…');
     job = analyze(pcm, rate, (seconds, clip) => { if (mine === token) paceProgress(seconds); });

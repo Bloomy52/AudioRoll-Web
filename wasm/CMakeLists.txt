@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(audioroll_web_analysis CXX)
+project(audioroll_web_analysis C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -31,6 +31,23 @@ if(EMSCRIPTEN)
     -sEXPORTED_RUNTIME_METHODS=HEAP8,HEAPU8,HEAP16,HEAPU32,HEAPF64
     -sEXPORTED_FUNCTIONS=_malloc,_free
     -sFILESYSTEM=0 -sASSERTIONS=0)
+  # The decoder: FFmpeg n9.1 libraries from scripts/build-ffmpeg.sh, in a module of its own so it can be dropped
+  # (instance and heap) before the analysis starts.
+  set(FF ${CMAKE_CURRENT_SOURCE_DIR}/../build/ffmpeg-install)
+  if(EXISTS ${FF}/lib/libavformat.a)
+    add_executable(decoder decoder.c)
+    target_include_directories(decoder PRIVATE ${FF}/include)
+    target_compile_options(decoder PRIVATE -O3 -flto -fwasm-exceptions)
+    target_link_directories(decoder PRIVATE ${FF}/lib)
+    target_link_libraries(decoder PRIVATE avformat avcodec swresample avutil workerfs.js)
+    target_link_options(decoder PRIVATE -O3 -flto -fwasm-exceptions
+      -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker,node -sEXPORT_NAME=createDecoder
+      -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=32MB -sSTACK_SIZE=1MB -sFILESYSTEM=1 -sFORCE_FILESYSTEM=1
+      -sEXPORTED_RUNTIME_METHODS=FS,HEAP16,HEAPU32,HEAPU8,UTF8ToString,stringToUTF8,lengthBytesUTF8,WORKERFS
+      -sEXPORTED_FUNCTIONS=_malloc,_free -sASSERTIONS=0)
+  else()
+    message(WARNING "build/ffmpeg-install missing: run scripts/build-ffmpeg.sh to build the decoder")
+  endif()
 else()
   # Native twin for golden grids.
   add_executable(native_cli ${SOURCES} native_cli.cpp)

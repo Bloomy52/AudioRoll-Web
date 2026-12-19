@@ -18,9 +18,17 @@ fi
 emcc --version | head -1
 
 git submodule update --init --depth 1 vendor/AudioRoll
+[ -f build/ffmpeg-install/lib/libavformat.a ] || ./scripts/build-ffmpeg.sh
 emcmake cmake -S wasm -B build/wasm -DCMAKE_BUILD_TYPE=Release -DAR_SIMD="${AR_SIMD:+ON}"
 cmake --build build/wasm -j
 
 mkdir -p web/wasm
-cp build/wasm/analysis.js build/wasm/analysis.wasm web/wasm/
+cp build/wasm/analysis.js build/wasm/analysis.wasm build/wasm/decoder.js build/wasm/decoder.wasm web/wasm/
+# Content-hash the .wasm names so a new build is never served from a stale cache.
+for m in analysis decoder; do
+  rm -f web/wasm/"$m".*.wasm
+  h=$(shasum -a 256 web/wasm/$m.wasm | cut -c1-10)
+  mv web/wasm/$m.wasm web/wasm/$m.$h.wasm
+  sed -i.bak "s/$m\.wasm/$m.$h.wasm/g" web/wasm/$m.js && rm web/wasm/$m.js.bak
+done
 ls -l web/wasm

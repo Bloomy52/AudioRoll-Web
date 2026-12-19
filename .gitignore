@@ -300,3 +300,4 @@ CMakeUserPresets.json
 web/wasm/
 tests/tmp/
 .DS_Store
+!scripts/build-*.sh
