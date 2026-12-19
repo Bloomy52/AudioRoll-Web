@@ -85,7 +85,7 @@ async function handleFile(file) {
     clipSeconds = result.clipSeconds;
     truncated = clipSeconds >= MAX_SECONDS - 0.05 || decoded > clipSeconds + 0.05;
     clearInterval(progressTimer);
-    console.info(`[audioroll] analysis ${result.measured.toFixed(0)} ms for ${clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
+    console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
 
     const trimmed = pcm.slice(0, Math.floor(clipSeconds * rate) * 2);
     player = new Player(trimmed, rate, { fadeOut: truncated });

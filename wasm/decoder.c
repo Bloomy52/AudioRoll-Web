@@ -10,6 +10,9 @@
 #include <stdint.h>
 #include <stdlib.h>
 
+// Anything above this is resampled down: the analysis cost grows with the rate and nothing above 24 kHz matters to it.
+#define ARD_MAX_RATE 48000
+
 typedef struct { int16_t* pcm; uint32_t frames; uint32_t rate; int error; } Decoded;
 enum { ARD_OK = 0, ARD_OPEN = 1, ARD_NO_AUDIO = 2, ARD_DECODE = 3, ARD_MEMORY = 4 };
 
@@ -52,13 +55,13 @@ EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds) {
   if (index < 0 || !codec) { d->error = ARD_NO_AUDIO; goto done; }
   ctx = avcodec_alloc_context3(codec);
   if (!ctx || avcodec_parameters_to_context(ctx, fmt->streams[index]->codecpar) < 0 || avcodec_open2(ctx, codec, NULL) < 0) { d->error = ARD_DECODE; goto done; }
-  d->rate = (uint32_t)ctx->sample_rate;
-  if (d->rate < 8000) goto done;
+  if (ctx->sample_rate < 8000) { d->rate = (uint32_t)ctx->sample_rate; goto done; }
+  d->rate = (uint32_t)(ctx->sample_rate > ARD_MAX_RATE ? ARD_MAX_RATE : ctx->sample_rate);
   limit = (uint32_t)(max_seconds * d->rate);
   AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
   AVChannelLayout in_layout = ctx->ch_layout;
   if (in_layout.nb_channels == 0) av_channel_layout_default(&in_layout, 2);
-  if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, ctx->sample_rate, &in_layout, ctx->sample_fmt, ctx->sample_rate, 0, NULL) < 0 || swr_init(swr) < 0) { d->error = ARD_DECODE; goto done; }
+  if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, (int)d->rate, &in_layout, ctx->sample_fmt, ctx->sample_rate, 0, NULL) < 0 || swr_init(swr) < 0) { d->error = ARD_DECODE; goto done; }
 
   while (d->frames < limit && av_read_frame(fmt, pkt) >= 0) {
     if (pkt->stream_index == index && avcodec_send_packet(ctx, pkt) >= 0) {
