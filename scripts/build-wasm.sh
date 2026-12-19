@@ -18,6 +18,8 @@ fi
 emcc --version | head -1
 
 git submodule update --init --depth 1 vendor/AudioRoll
+# Only src/ is ever read; keep the rest of the AudioRoll repo (gui, tests, models) off disk.
+git -C vendor/AudioRoll sparse-checkout set --no-cone /src/ /LICENSE
 [ -f build/ffmpeg-install/lib/libavformat.a ] || ./scripts/build-ffmpeg.sh
 emcmake cmake -S wasm -B build/wasm -DCMAKE_BUILD_TYPE=Release -DAR_SIMD="${AR_SIMD:+ON}"
 cmake --build build/wasm -j
