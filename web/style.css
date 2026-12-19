@@ -1,0 +1,77 @@
+@font-face { font-family: Figtree; font-weight: 400; src: url(fonts/Figtree-Regular.ttf) format("truetype"); font-display: swap; }
+@font-face { font-family: Figtree; font-weight: 600; src: url(fonts/Figtree-SemiBold.ttf) format("truetype"); font-display: swap; }
+@font-face { font-family: Figtree; font-weight: 700; src: url(fonts/Figtree-Bold.ttf) format("truetype"); font-display: swap; }
+@font-face { font-family: Bricolage; font-weight: 700; src: url(fonts/BricolageGrotesque-Bold.ttf) format("truetype"); font-display: swap; }
+
+:root {
+  --bg: #0b0919; --bg2: #120f2a; --panel: #17133a; --line: rgba(157,151,214,.22);
+  --text: #f1eeff; --muted: #a9a3d6; --accent: #ff4fa3; --violet: #7c5cff;
+  --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px); --safe-r: env(safe-area-inset-right, 0px);
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+  font: 400 16px/1.45 Figtree, system-ui, sans-serif; -webkit-text-size-adjust: 100%;
+  padding: var(--safe-t) var(--safe-r) 0 var(--safe-l); overflow: hidden;
+}
+a { color: inherit; }
+h1 { font: 700 clamp(26px, 6vw, 40px)/1.1 Bricolage, Figtree, sans-serif; margin: 0 0 12px; letter-spacing: -.01em; }
+[hidden] { display: none !important; }
+
+.top { display: flex; align-items: center; justify-content: space-between; padding: 10px 16px; }
+.brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 700 20px Bricolage, Figtree, sans-serif; }
+.brand img { border-radius: 8px; }
+
+.modes { display: flex; gap: 8px; padding: 0 16px 10px; overflow-x: auto; scrollbar-width: none; white-space: nowrap; align-items: center; }
+.modes::-webkit-scrollbar { display: none; }
+#locked-chips { display: contents; }
+.chip { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); font-weight: 600; font-size: 14px; text-decoration: none; flex: none; }
+.chip.active { background: var(--violet); border-color: var(--violet); color: #fff; }
+.chip.locked:hover, .chip.locked:focus-visible { border-color: var(--accent); color: var(--text); }
+.chip svg { opacity: .8; }
+
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line); background: transparent; color: var(--text); font: 600 15px Figtree, sans-serif; text-decoration: none; cursor: pointer; }
+.button.small { min-height: 40px; padding: 0 14px; font-size: 14px; }
+.button.primary { background: var(--accent); border-color: var(--accent); color: #1a0613; }
+.button.big { min-height: 56px; padding: 0 28px; font-size: 17px; border-radius: 16px; }
+.button:hover { filter: brightness(1.1); }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+.stage { position: relative; flex: 1; min-height: 0; display: flex; }
+.panel { margin: auto; padding: 16px; width: min(640px, 100%); }
+.drop { text-align: center; padding: 32px 20px; border: 2px dashed var(--line); border-radius: 24px; background: linear-gradient(180deg, var(--bg2), var(--bg)); }
+body.dragging .drop { border-color: var(--accent); background: var(--panel); }
+.lead { color: var(--muted); margin: 0 auto 22px; max-width: 46ch; }
+.hint { color: var(--muted); font-size: 14px; margin: 12px 0 0; }
+.privacy { color: var(--muted); font-size: 13px; margin: 18px 0 0; }
+.busy-card { background: var(--panel); border-radius: 20px; padding: 28px 22px; text-align: center; }
+.busy-title { font: 700 20px Bricolage, Figtree, sans-serif; margin: 0 0 16px; }
+.bar { height: 10px; border-radius: 6px; background: rgba(255,255,255,.1); overflow: hidden; }
+.bar i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--violet), var(--accent)); border-radius: 6px; transition: width .25s linear; }
+.bar.indeterminate i { width: 35%; animation: slide 1.2s ease-in-out infinite alternate; transition: none; }
+@keyframes slide { from { margin-left: 0; } to { margin-left: 65%; } }
+
+.player { position: relative; flex: 1; min-width: 0; min-height: 0; width: 100%; touch-action: none; }
+.player canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.endcard { position: absolute; inset: 0 0 auto 0; bottom: calc(var(--kb, 100px)); display: grid; place-items: center; padding: 16px; text-align: center; background: rgba(11,9,25,.78); animation: appear .6s ease both; }
+.end-title { font: 700 clamp(22px, 5vw, 32px)/1.15 Bricolage, Figtree, sans-serif; margin: 0 0 6px; }
+.endcard .row { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 18px; }
+@keyframes appear { from { opacity: 0; } to { opacity: 1; } }
+
+.transport { display: flex; align-items: center; gap: 10px; padding: 8px 12px calc(8px + var(--safe-b)); background: var(--bg2); border-top: 1px solid var(--line); flex-wrap: wrap; }
+.icon-button { width: 52px; height: 52px; border-radius: 50%; border: 0; background: var(--accent); color: #1a0613; display: grid; place-items: center; cursor: pointer; flex: none; }
+.icon-button svg { fill: currentColor; }
+.time { font-variant-numeric: tabular-nums; color: var(--muted); font-size: 14px; min-width: 2.6em; }
+#scrub { flex: 1; min-width: 120px; height: 44px; accent-color: var(--accent); margin: 0; }
+.foot { display: flex; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; padding: 8px 16px calc(8px + var(--safe-b)); font-size: 12.5px; color: var(--muted); }
+body[data-state="ready"] .foot, body[data-state="ended"] .foot { display: none; }
+body[data-state="ready"] .transport, body[data-state="ended"] .transport { padding-bottom: calc(8px + var(--safe-b)); }
+
+@media (max-width: 560px) { #colors { display: none; } .time { font-size: 13px; } }
+@media (prefers-reduced-motion: reduce) {
+  .bar i { transition: none; }
+  .bar.indeterminate i { animation: none; width: 100%; opacity: .5; }
+  .endcard { animation: none; }
+}

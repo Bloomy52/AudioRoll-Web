@@ -1,0 +1,71 @@
+// Analysis worker. Owns the WASM module; nothing else touches it.
+// In:  {type:'analyze', pcm:Int16Array (interleaved stereo), rate, opts:{minSeconds,maxSeconds,targetSeconds,probeSeconds,safety}}
+// Out: {type:'estimate', seconds, clipSeconds} then {type:'done', grid, clipSeconds, measured} | {type:'error', message}
+import createAnalysis from '../wasm/analysis.js';
+
+let modulePromise;
+const load = () => (modulePromise ??= createAnalysis());
+
+function run(M, pcm, frames, rate) {
+  const bytes = frames * 4;
+  const ptr = M._malloc(bytes);
+  if (!ptr) throw new Error('out of memory');
+  try {
+    M.HEAP16.set(pcm.subarray(0, frames * 2), ptr >> 1); // HEAP16 is re-read: the heap may have grown.
+    const t0 = performance.now();
+    const h = M._ar_analyze(ptr, frames, rate);
+    return { h, ms: performance.now() - t0 };
+  } finally {
+    M._free(ptr);
+  }
+}
+
+function takeGrid(M, h) {
+  const rows = M._ar_rows(h), keys = M._ar_keys(), bands = M._ar_percussion_bands();
+  const copy = (p, n) => M.HEAPU8.slice(p, p + n);
+  return {
+    rows, keys, keyBase: M._ar_key_base(), hop: M._ar_hop(h),
+    firstKey: M._ar_first_key(h), lastKey: M._ar_last_key(h), bands,
+    level: copy(M._ar_level(h), rows * keys),
+    balance: copy(M._ar_balance(h), rows * keys),
+    percussion: copy(M._ar_percussion(h), rows * bands),
+    percussionKey: copy(M._ar_percussion_key(h), rows * bands),
+  };
+}
+
+self.onmessage = async ({ data }) => {
+  if (data.type !== 'analyze') return;
+  try {
+    const M = await load();
+    const { pcm, rate, opts } = data;
+    const total = Math.floor(pcm.length / 2);
+    const available = total / rate;
+    let clipSeconds = Math.min(available, opts.minSeconds);
+    let perSecondMs = 0;
+
+    // Time a short stretch to learn this device's speed: it picks the clip length and paces the progress bar.
+    const probeFrames = Math.min(total, Math.round(opts.probeSeconds * rate));
+    if (available > 6 && probeFrames > rate) {
+      const p = run(M, pcm, probeFrames, rate);
+      if (p.h) M._ar_free(p.h);
+      perSecondMs = (p.ms / (probeFrames / rate)) * opts.safety;
+      if (available > opts.minSeconds) {
+        const wanted = Math.min(available, opts.maxSeconds);
+        if ((perSecondMs * wanted) / 1000 <= opts.targetSeconds) clipSeconds = wanted;
+      }
+    }
+    self.postMessage({ type: 'estimate', seconds: (perSecondMs * clipSeconds) / 1000, clipSeconds });
+
+    const frames = Math.floor(clipSeconds * rate);
+    const t0 = performance.now();
+    const { h } = run(M, pcm, frames, rate);
+    if (!h) throw new Error('The analysis could not read that audio.');
+    const grid = takeGrid(M, h);
+    M._ar_free(h);
+    const measured = performance.now() - t0;
+    const transfer = [grid.level.buffer, grid.balance.buffer, grid.percussion.buffer, grid.percussionKey.buffer];
+    self.postMessage({ type: 'done', grid, clipSeconds, measured, heapMB: M.HEAPU8.length / 1048576 }, transfer);
+  } catch (e) {
+    self.postMessage({ type: 'error', message: String(e?.message || e) });
+  }
+};

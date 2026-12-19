@@ -299,3 +299,4 @@ CMakeUserPresets.json
 .emsdk/
 web/wasm/
 tests/tmp/
+.DS_Store

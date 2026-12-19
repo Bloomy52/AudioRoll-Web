@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' blob:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#0b0919">
+<meta name="description" content="Try AudioRoll's Detailed mode on your own audio file, right in the browser. Nothing is uploaded.">
+<title>AudioRoll — try it in your browser</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="style.css">
+<script type="module" src="src/main.js"></script>
+</head>
+<body data-state="idle">
+<header class="top">
+  <a class="brand" href="./"><img src="icon.png" alt="" width="36" height="36"><span>AudioRoll</span></a>
+  <a class="button small" id="get-app-top" href="https://github.com/Bloomy52/AudioRoll/releases" rel="noopener">Get the app</a>
+</header>
+
+<nav class="modes" aria-label="Analysis modes">
+  <span class="chip active" aria-current="true">Detailed</span>
+  <span id="locked-chips"></span>
+</nav>
+
+<main class="stage" id="stage">
+  <section class="panel" id="idle" aria-live="polite">
+    <div class="drop" id="drop">
+      <h1>See what your music is made of</h1>
+      <p class="lead">Pick an audio file and AudioRoll turns the first <span class="min-seconds">30</span> seconds into a falling piano roll, the way the app does in Detailed mode.</p>
+      <label class="button primary big" for="file">Choose an audio file</label>
+      <input id="file" type="file" accept="audio/*,.flac,.opus,.ogg,.m4a,.aac,.mp3,.wav" hidden>
+      <p class="hint">or drop one here</p>
+      <p class="privacy">Runs entirely on your device. Nothing is uploaded.</p>
+    </div>
+  </section>
+
+  <section class="panel" id="busy" hidden aria-live="polite">
+    <div class="busy-card">
+      <p class="busy-title" id="busy-title">Reading your file…</p>
+      <div class="bar" role="progressbar" aria-labelledby="busy-title" aria-valuemin="0" aria-valuemax="100" id="bar"><i id="bar-fill"></i></div>
+      <p class="hint" id="busy-note">Everything stays on this device.</p>
+    </div>
+  </section>
+
+  <section class="panel" id="error" hidden role="alert">
+    <div class="busy-card">
+      <p class="busy-title" id="error-text">Something went wrong.</p>
+      <button class="button primary" id="retry" type="button">Try another file</button>
+    </div>
+  </section>
+
+  <section class="player" id="player" hidden>
+    <canvas id="roll" aria-label="Falling piano roll of the audio"></canvas>
+    <div class="endcard" id="endcard" hidden>
+      <div>
+        <p class="end-title" id="end-title">That's 30 seconds. Get the full app.</p>
+        <p class="hint" id="end-note"></p>
+        <div class="row">
+          <a class="button primary" href="https://github.com/Bloomy52/AudioRoll/releases" rel="noopener">Get the app</a>
+          <button class="button" id="again" type="button">Play again</button>
+          <button class="button" id="another" type="button">Another file</button>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="transport" id="transport" hidden>
+  <button class="icon-button" id="play" type="button" aria-label="Play">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path id="play-icon" d="M8 5v14l11-7z"/></svg>
+  </button>
+  <span class="time" id="time-now">0:00</span>
+  <input id="scrub" type="range" min="0" max="1" step="0.01" value="0" aria-label="Position">
+  <span class="time" id="time-total">0:30</span>
+  <button class="button small" id="colors" type="button" aria-pressed="false" title="Colour by pitch or stereo position">Colour: pitch</button>
+  <button class="button small" id="new-file" type="button">New file</button>
+</div>
+
+<footer class="foot">
+  <span>Free software, GPLv3. <a href="https://github.com/Bloomy52/AudioRoll-Web" rel="noopener">Demo source</a> · <a href="https://github.com/Bloomy52/AudioRoll/releases" rel="noopener">AudioRoll app</a> · core <span id="core-version"></span></span>
+  <span>No cookies, no analytics, no uploads.</span>
+</footer>
+</body>
+</html>
