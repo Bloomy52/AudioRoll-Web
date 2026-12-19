@@ -14,7 +14,7 @@
 // Anything above this is resampled down: the analysis cost grows with the rate and nothing above 24 kHz matters to it.
 #define ARD_MAX_RATE 48000
 
-typedef struct { int16_t* pcm; uint32_t frames; uint32_t rate; int error; } Decoded;
+typedef struct { int16_t* pcm; uint32_t frames; uint32_t rate; uint32_t channels; int error; } Decoded;
 enum { ARD_OK = 0, ARD_OPEN = 1, ARD_NO_AUDIO = 2, ARD_DECODE = 3, ARD_MEMORY = 4 };
 
 static int append(Decoded* d, size_t* cap, const int16_t* src, int frames, uint32_t limit) {
@@ -62,6 +62,7 @@ EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds) {
   limit = (uint32_t)(max_seconds * d->rate);
   AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
   AVChannelLayout in_layout = ctx->ch_layout;
+  d->channels = (uint32_t)in_layout.nb_channels; // The source's own count, for the facts line; output is always stereo.
   if (in_layout.nb_channels == 0) av_channel_layout_default(&in_layout, 2);
   if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, (int)d->rate, &in_layout, ctx->sample_fmt, ctx->sample_rate, 0, NULL) < 0 || swr_init(swr) < 0) { d->error = ARD_DECODE; goto done; }
 
@@ -90,5 +91,6 @@ done:
 EMSCRIPTEN_KEEPALIVE const int16_t* ard_pcm(const Decoded* d) { return d->pcm; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_frames(const Decoded* d) { return d->frames; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_rate(const Decoded* d) { return d->rate; }
+EMSCRIPTEN_KEEPALIVE uint32_t ard_channels(const Decoded* d) { return d->channels; }
 EMSCRIPTEN_KEEPALIVE int ard_error(const Decoded* d) { return d->error; }
 EMSCRIPTEN_KEEPALIVE void ard_free(Decoded* d) { if (d) { free(d->pcm); free(d); } }

@@ -44,7 +44,7 @@ export class Roll {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false });
     this.g = grid;
-    this.fall = 1.2;           // Seconds visible ahead of the rail.
+    this.fall = 1.0;           // Seconds visible ahead of the rail (FallingView starts at 1.0).
     this.colorMode = 'pitch';
     this.showPercussion = true;
     this.textures = {};
