@@ -5,9 +5,10 @@ import { Roll } from './roll.js';
 import { Player } from './player.js';
 
 const $ = id => document.getElementById(id);
-const el = Object.fromEntries(['file', 'drop', 'idle', 'busy', 'error', 'player', 'transport', 'roll', 'endcard', 'end-title', 'end-note',
-  'busy-title', 'busy-note', 'bar', 'bar-fill', 'error-text', 'retry', 'play', 'play-icon', 'scrub', 'time-now', 'time-total', 'colors',
-  'new-file', 'again', 'another', 'locked-chips', 'core-version', 'stage'].map(id => [id, $(id)]));
+const el = Object.fromEntries(['file', 'idle', 'busy', 'error', 'player', 'transport', 'toolbar', 'roll', 'endcard', 'end-title', 'end-note',
+  'busy-title', 'busy-note', 'bar', 'bar-fill', 'error-text', 'retry', 'play', 'play-icon', 'stop', 'scrub', 'volume', 'vol-icon',
+  'time-now', 'time-total', 'colors', 'percussion', 'hint', 'title', 'facts', 'again', 'another', 'locked-chips', 'core-version']
+  .map(id => [id, $(id)]));
 
 const PLAY = 'M8 5v14l11-7z', PAUSE = 'M6 5h4v14H6zM14 5h4v14h-4z';
 let player = null, roll = null, raf = 0, job = null, token = 0;
@@ -17,14 +18,20 @@ document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECO
 el['core-version'].textContent = CORE_VERSION;
 for (const name of LOCKED_MODES) {
   const a = document.createElement('a');
-  a.className = 'chip locked'; a.href = RELEASES_URL; a.rel = 'noopener';
+  a.className = 'toggle locked'; a.href = RELEASES_URL; a.rel = 'noopener';
   a.title = `${name} is in the app`;
-  a.innerHTML = '<svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M17 9V7a5 5 0 0 0-10 0v2H5v12h14V9zm-8-2a3 3 0 0 1 6 0v2H9z"/></svg>';
+  a.innerHTML = '<svg width="14" height="14" aria-hidden="true"><use href="#i-lock"/></svg>';
   a.append(name);
   el['locked-chips'].append(a);
 }
 
-const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+// Theme.clock and Theme.hz from the app: m:ss.d and "44.1 kHz".
+const fmt = s => { const t = Math.max(0, s), m = Math.floor(t / 60), r = t - m * 60; return `${m}:${r < 10 ? '0' : ''}${r.toFixed(1)}`; };
+const hz = rate => (rate >= 1000 ? `${(rate / 1000).toFixed(rate % 1000 ? 2 : 0)} kHz`.replace(/(\.\d)0 kHz/, '$1 kHz') : `${rate} Hz`);
+const baseName = n => n.replace(/\.[^.]+$/, '');
+const slide = input => { input.style.setProperty('--p', `${(100 * input.value) / (input.max || 1)}%`); };
+const coarse = matchMedia('(pointer: coarse)').matches;
+function setHint() { el.hint.textContent = `${Math.round((roll?.fall ?? 1.2) * 1000)} ms ahead · ${coarse ? '' : 'scroll to zoom · '}drag to scrub`; }
 function setState(state) {
   document.body.dataset.state = state;
   el.idle.hidden = state !== 'idle';
@@ -33,6 +40,8 @@ function setState(state) {
   const showing = state === 'ready' || state === 'ended';
   el.player.hidden = !showing; el.transport.hidden = !showing;
   el.endcard.hidden = state !== 'ended';
+  el.toolbar.hidden = !showing;
+  if (state === 'idle' || state === 'error') { el.title.textContent = state === 'idle' ? 'Welcome' : 'Choose a file'; el.facts.textContent = ''; }
   if (showing) layout();
 }
 
@@ -72,6 +81,7 @@ async function handleFile(file) {
   const mine = token;
   try {
     setState('decoding');
+    el.title.textContent = baseName(file.name); el.facts.textContent = '';
     startProgress('Reading your file…', 'Everything stays on this device.');
     const { pcm, rate } = await decode(file, MAX_SECONDS);
     if (mine !== token) return;
@@ -92,10 +102,12 @@ async function handleFile(file) {
     roll = new Roll(el.roll, result.grid);
     player.addEventListener('state', syncTransport);
     player.addEventListener('ended', () => showEnd());
-    el.scrub.max = String(player.duration); el.scrub.value = '0';
-    el['time-total'].textContent = fmt(player.duration);
+    el.scrub.max = String(player.duration); el.scrub.value = '0'; slide(el.scrub);
+    el['time-total'].textContent = `of ${fmt(player.duration)}`;
+    el.facts.textContent = `Audio, ${hz(rate)}, ${fmt(player.duration)}${truncated ? ' (first ' + Math.round(clipSeconds) + ' s of the file)' : ''}`;
+    player.setVolume(Number(el.volume.value));
     view = 0; dirty = true; lastFrame = 0;
-    el.colors.textContent = 'Colour: pitch'; el.colors.setAttribute('aria-pressed', 'false');
+    el.colors.textContent = 'Colour by pitch'; el.percussion.classList.add('on'); el.percussion.setAttribute('aria-pressed', 'true'); setHint();
     setState('ready');
     syncTransport();
     raf = requestAnimationFrame(frame);
@@ -131,7 +143,7 @@ function frame(now) {
   if (view !== before || dirty) {
     roll.render(view);
     dirty = false;
-    if (!scrubbing) el.scrub.value = String(player.position);
+    if (!scrubbing) { el.scrub.value = String(player.position); slide(el.scrub); }
     el['time-now'].textContent = fmt(player.position);
   }
 }
@@ -150,7 +162,7 @@ new ResizeObserver(layout).observe(el.player);
 // ---- transport ------------------------------------------------------------------------------------------------
 function syncTransport() {
   const playing = player?.playing;
-  el['play-icon'].setAttribute('d', playing ? PAUSE : PLAY);
+  el['play-icon'].setAttribute('href', playing ? '#i-pause' : '#i-play');
   el.play.setAttribute('aria-label', playing ? 'Pause' : 'Play');
   dirty = true;
 }
@@ -161,18 +173,27 @@ el.play.addEventListener('click', async () => {
 });
 let scrubbing = false, wasPlaying = false;
 el.scrub.addEventListener('pointerdown', () => { scrubbing = true; wasPlaying = player.playing; player.pause(); });
-el.scrub.addEventListener('input', () => { player.seek(Number(el.scrub.value)); view = player.position; dirty = true; });
+el.scrub.addEventListener('input', () => { slide(el.scrub); player.seek(Number(el.scrub.value)); view = player.position; dirty = true; });
 const endScrub = () => { if (!scrubbing) return; scrubbing = false; if (wasPlaying && player.position < player.duration - 0.1) player.play(); };
 el.scrub.addEventListener('pointerup', endScrub); el.scrub.addEventListener('pointercancel', endScrub);
 el.again.addEventListener('click', () => { setState('ready'); player.seek(0); view = 0; player.play(); });
 el.another.addEventListener('click', () => { reset(); setState('idle'); });
-el['new-file'].addEventListener('click', () => { reset(); setState('idle'); });
 el.retry.addEventListener('click', () => { reset(); setState('idle'); });
 el.colors.addEventListener('click', () => {
   const stereo = roll.colorMode !== 'stereo';
   roll.setColorMode(stereo ? 'stereo' : 'pitch');
-  el.colors.textContent = `Colour: ${stereo ? 'stereo' : 'pitch'}`; el.colors.setAttribute('aria-pressed', String(stereo)); dirty = true;
+  el.colors.textContent = stereo ? 'Colour by stereo' : 'Colour by pitch'; dirty = true;
 });
+el.percussion.addEventListener('click', () => {
+  const on = !roll.showPercussion;
+  roll.setPercussion(on); el.percussion.classList.toggle('on', on); el.percussion.setAttribute('aria-pressed', String(on)); dirty = true;
+});
+el.stop.addEventListener('click', () => { if (!player) return; if (document.body.dataset.state === 'ended') setState('ready'); player.pause(); player.seek(0); view = 0; dirty = true; });
+el.volume.addEventListener('input', () => {
+  const v = Number(el.volume.value); slide(el.volume); player?.setVolume(v);
+  el['vol-icon'].setAttribute('href', v > 0 ? '#i-volume' : '#i-mute');
+});
+slide(el.volume);
 
 // Drag on the roll to scrub (pull down to play forward, as in the app); wheel to zoom; double-click to reset zoom.
 let dragging = false, dragY = 0, resume = false;
@@ -187,8 +208,8 @@ el.roll.addEventListener('pointermove', e => {
 });
 const endDrag = () => { if (!dragging) return; dragging = false; if (resume && player.position < player.duration - 0.1) player.play(); };
 el.roll.addEventListener('pointerup', endDrag); el.roll.addEventListener('pointercancel', endDrag);
-el.roll.addEventListener('wheel', e => { e.preventDefault(); roll.setFall(roll.fall * 0.88 ** (-e.deltaY / (e.deltaMode ? 3 : 40))); dirty = true; }, { passive: false });
-el.roll.addEventListener('dblclick', () => { roll.setFall(1.2); dirty = true; });
+el.roll.addEventListener('wheel', e => { e.preventDefault(); roll.setFall(roll.fall * 0.88 ** (-e.deltaY / (e.deltaMode ? 3 : 40))); setHint(); dirty = true; }, { passive: false });
+el.roll.addEventListener('dblclick', () => { roll.setFall(1.2); setHint(); dirty = true; });
 window.addEventListener('keydown', e => {
   if (!player || e.target instanceof HTMLInputElement && e.target.type !== 'range') return;
   if (e.code === 'Space') { e.preventDefault(); el.play.click(); }

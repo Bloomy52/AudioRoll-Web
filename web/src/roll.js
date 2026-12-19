@@ -46,6 +46,7 @@ export class Roll {
     this.g = grid;
     this.fall = 1.2;           // Seconds visible ahead of the rail.
     this.colorMode = 'pitch';
+    this.showPercussion = true;
     this.textures = {};
     this.first = grid.firstKey;
     this.last = grid.lastKey;
@@ -78,7 +79,8 @@ export class Roll {
   }
 
   #texture(mode) {
-    if (this.textures[mode]) return this.textures[mode];
+    const cacheKey = mode + (this.showPercussion ? '+p' : '');
+    if (this.textures[cacheKey]) return this.textures[cacheKey];
     const g = this.g, keys = g.keys, W = keys * REPLICATE;
     const canvas = document.createElement('canvas');
     canvas.width = W; canvas.height = g.rows;
@@ -90,7 +92,7 @@ export class Roll {
         shade(base, this.shownLevel(row, c), cell);
         R[c] = cell[0] * cell[3]; G[c] = cell[1] * cell[3]; B[c] = cell[2] * cell[3]; A[c] = cell[3]; // premultiplied
       }
-      for (let band = 0; band < g.bands; band++) {
+      for (let band = 0; band < (this.showPercussion ? g.bands : 0); band++) {
         if (!this.#drumDrawn(row, band)) continue;
         const key = g.percussionKey[row * g.bands + band], c = key - g.keyBase;
         const alpha = clamp((g.percussion[row * g.bands + band] / 255 - 0.12) / 0.75, 0, 1), glow = alpha * 0.25;
@@ -109,10 +111,11 @@ export class Roll {
       }
     }
     canvas.getContext('2d').putImageData(image, 0, 0);
-    return (this.textures[mode] = canvas);
+    return (this.textures[cacheKey] = canvas);
   }
 
   setColorMode(mode) { this.colorMode = mode; }
+  setPercussion(on) { this.showPercussion = on; }
   setFall(seconds) { this.fall = clamp(seconds, 0.25, 4); }
 
   resize(cssW, cssH, dpr) {
@@ -165,7 +168,7 @@ export class Roll {
       const base = this.colorMode === 'stereo' ? stereoColor(g.balance[(blend < 0.5 ? row : next) * g.keys + cell]) : pitchColor(k);
       lit.set(k, { color: base, strength, opacity: drawn });
     }
-    for (let b = 0; b < g.bands; b++) {
+    for (let b = 0; b < (this.showPercussion ? g.bands : 0); b++) {
       for (const [r, w] of [[row, 1 - blend], [next, blend]]) {
         const k = g.percussionKey[r * g.bands + b];
         if (k < this.first || k > this.last || !this.#drumDrawn(r, b) || w < 0.001) continue;
@@ -248,6 +251,16 @@ export class Roll {
       const t = tint(l), a = mix([0.18, 0.16, 0.34], darken(l.color, 0.4), t), b = mix([0.047, 0.039, 0.102], lighten(l.color, 0.1 + 0.1 * l.strength), t);
       x.fillStyle = vgrad(top, top + h * BLACK_KEY_SHARE, rgb(a), rgb(b));
       this.#rr(x, r.y, r.x, r.w, r.h - 2, 3); x.fill();
+    }
+    // Octave names on the C keys (KeyLabels.qml).
+    if (this.whiteW >= 10) {
+      x.font = `600 ${Math.min(10, this.whiteW * 0.62)}px Figtree, system-ui, sans-serif`;
+      x.fillStyle = '#6f68a8'; x.textAlign = 'center'; x.textBaseline = 'alphabetic';
+      for (let k = this.first; k <= this.last; k++) {
+        if (k % 12 !== 0) continue;
+        const r = this.keyRect(k, 0, 1);
+        x.fillText(`C${Math.floor(k / 12) - 1}`, r.x + r.w / 2, this.h - 6);
+      }
     }
     // The rail the notes land on, and a bloom where each lands.
     x.save();

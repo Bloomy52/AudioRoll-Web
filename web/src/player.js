@@ -26,6 +26,12 @@ export class Player extends EventTarget {
     this.pcm = pcm;
     this.ctx = null;
     this.buffer = null;
+    this.volume = 1;
+  }
+
+  setVolume(v) {
+    this.volume = v;
+    if (this.master) this.master.gain.value = v;
   }
 
   // Must run inside the user's tap: resumes the context and unlocks iOS audio.
@@ -35,8 +41,11 @@ export class Player extends EventTarget {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'playback' });
       this.silent = new Audio(silenceUrl());
       this.silent.loop = true;
-      this.gain = this.ctx.createGain();
-      this.gain.connect(this.ctx.destination);
+      this.gain = this.ctx.createGain();   // The end-of-clip fade.
+      this.master = this.ctx.createGain(); // The volume slider.
+      this.master.gain.value = this.volume;
+      this.gain.connect(this.master);
+      this.master.connect(this.ctx.destination);
       const buffer = this.ctx.createBuffer(2, this.frames, this.rate);
       const l = buffer.getChannelData(0), r = buffer.getChannelData(1);
       for (let i = 0; i < this.frames; i++) { l[i] = this.pcm[i * 2] / 32768; r[i] = this.pcm[i * 2 + 1] / 32768; }

@@ -3,6 +3,7 @@
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
+#include <libavutil/log.h>
 #include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
@@ -44,6 +45,7 @@ static int convert(Decoded* d, size_t* cap, SwrContext* swr, const AVFrame* in, 
 }
 
 EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds) {
+  av_log_set_level(AV_LOG_QUIET); // Timestamp nags on mp3 padding are not errors.
   Decoded* d = calloc(1, sizeof *d);
   AVFormatContext* fmt = NULL; AVCodecContext* ctx = NULL; SwrContext* swr = NULL;
   AVPacket* pkt = av_packet_alloc(); AVFrame* frame = av_frame_alloc();
