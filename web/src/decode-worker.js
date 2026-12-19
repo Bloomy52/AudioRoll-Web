@@ -18,12 +18,12 @@ self.onmessage = async ({ data: { file, maxSeconds } }) => {
     M.stringToUTF8('/in/input', path, len);
     const d = M._ard_decode(path, maxSeconds);
     M._free(path);
-    const error = M._ard_error(d), frames = M._ard_frames(d), rate = M._ard_rate(d);
+    const error = M._ard_error(d), frames = M._ard_frames(d), rate = M._ard_rate(d), channels = M._ard_channels(d);
     if (error || !frames) { M._ard_free(d); self.postMessage({ error: ERRORS[error] || ERRORS[3] }); return; }
     const at = M._ard_pcm(d) >> 1;
     const pcm = M.HEAP16.slice(at, at + frames * 2);
     M._ard_free(d);
-    self.postMessage({ pcm, rate }, [pcm.buffer]);
+    self.postMessage({ pcm, rate, channels }, [pcm.buffer]);
   } catch (e) {
     self.postMessage({ error: `That file couldn't be decoded (${e?.message || e}).` });
   }

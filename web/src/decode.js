@@ -10,7 +10,7 @@ export function decode(file, maxSeconds) {
     worker.onmessage = ({ data }) => {
       if (data.error) return done(reject, new DecodeError(data.error));
       if (data.rate < 8000) return done(reject, new DecodeError('That audio has too low a sample rate to analyze.'));
-      done(resolve, { pcm: data.pcm, rate: data.rate });
+      done(resolve, { pcm: data.pcm, rate: data.rate, channels: data.channels || 2 });
     };
     worker.onerror = e => done(reject, new DecodeError(e.message || 'The decoder failed to start.'));
     worker.postMessage({ file, maxSeconds });
