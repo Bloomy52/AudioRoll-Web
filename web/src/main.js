@@ -20,7 +20,12 @@ const slide = input => input.style.setProperty('--p', `${(100 * (input.value - i
 // ---- static text -----------------------------------------------------------------------------------------------
 document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECONDS));
 el['core-version'].textContent = CORE_VERSION;
-for (const id of ['get-app', 'end-get', 'releases']) el[id].href = RELEASES_URL;
+for (const id of ['get-app', 'end-get', 'empty-get', 'releases']) el[id].href = RELEASES_URL;
+// The app's status line counts its notices; the demo has one, its own limits.
+el.notices.title = `Web demo: the first ${MIN_SECONDS} seconds of a file (up to ${MAX_SECONDS} on a fast device), in Detailed notes. `
+  + 'Fast analysis, Acoustic events, MIDI playback, and video and WAV export are in the desktop app. '
+  + 'Everything runs on this device; nothing is uploaded.';
+el.notices.setAttribute('aria-label', `1 notice. ${el.notices.title}`);
 el['demo-source'].href = REPO_URL;
 el['open-file'].textContent = mac ? 'Open file ⌘O' : 'Open file';
 el['open-file'].title = mac ? '' : 'Ctrl+O';
@@ -95,7 +100,7 @@ class Combo {
 // ---- state -----------------------------------------------------------------------------------------------------
 let library = null, sceneFilter = -1, kindFilter = '', textFilter = '';
 let current = null;            // { scene, id }
-let phase = 'idle';            // idle | loading | analysing | ready | ended | error
+let phase = 'idle';            // idle | loading | analysing | ready | ended | error | locked (a file only the app plays)
 let player = null, roll = null, job = null, token = 0, raf = 0;
 let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = MIN_SECONDS;
 let peaks = null, autoGainDb = 0, clipGain = 1, autoVolume = true, repeat = false, showWaveform = false;
@@ -214,6 +219,9 @@ function describe() {
     parts.push(hz(facts.rate), `${facts.channels} ${facts.channels === 1 ? 'channel' : 'channels'}`, clock(player.duration));
     if (truncated) parts.push(`first ${Math.round(clipSeconds)} s of the file`);
   }
+  // Sidecars the app would use; the demo says they were found rather than dropping them silently.
+  if (entry.sidecar) parts.push(`MIDI sidecar ${entry.sidecar} plays in the app`);
+  if (entry.hints) parts.push('.roll hints apply in the app');
   return parts.join(', ');
 }
 
@@ -227,6 +235,8 @@ function setPhase(next, message = '') {
   const stream = next === 'analysing' || next === 'ready' || next === 'ended';
   const entry = current && entryOf(current);
   el.title.textContent = entry ? entry.name : (library ? 'Choose a file' : 'Welcome');
+  // Main.qml's window title, with the demo named in it.
+  document.title = `${entry ? `${entry.name} — ` : library ? `${library.name} — ` : ''}AudioRoll web demo`;
   el.facts.textContent = describe();
   el.facts.hidden = !el.facts.textContent;
 
@@ -238,10 +248,11 @@ function setPhase(next, message = '') {
   el.empty.hidden = stream || next === 'loading';
   el.empty.classList.toggle('error', next === 'error');
   el['empty-use'].setAttribute('href', next === 'error' ? '#i-warning' : '#i-notes');
-  el['empty-note'].hidden = next === 'error';
-  el['empty-text'].textContent = next === 'error' ? message
+  el['empty-note'].hidden = next === 'error' || next === 'locked';
+  el['empty-get'].hidden = next !== 'locked';
+  el['empty-text'].textContent = next === 'error' || next === 'locked' ? message
     : library ? 'Pick an audio or MIDI file from the library.'
-    : `Drop an audio or MIDI file, or folder here, or press ${mac ? '⌘O.' : 'Ctrl+O.'}`;
+    : `Drop an audio, video, or MIDI file, or folder here, or press ${mac ? '⌘O.' : 'Ctrl+O.'}`;
   el.waveform.hidden = !(stream && showWaveform);
 
   const canPlay = !!player && stream;
@@ -277,7 +288,9 @@ async function selectEntry(scene, id) {
   renderList();
   const entry = entryOf(current);
   if (entry.kind === 'midi') {
-    fail(entry, '', `${entry.name} is a MIDI file. MIDI files play in the desktop app; the web demo listens to audio.`);
+    // A demo limit, not a failure: shown in the app's own empty state with marigold, never coral.
+    setStatus(`${entry.name} is a MIDI file. MIDI plays in the desktop app.`);
+    setPhase('locked', 'MIDI files play in the desktop app as a falling piano roll. The web demo listens to audio and video files.');
     return;
   }
   el['busy-text'].textContent = `Loading ${entry.name}…`;
@@ -341,7 +354,7 @@ function showEnd() {
   el['end-title'].textContent = truncated ? `That's ${cap} seconds. Get the full app.` : 'That’s the whole clip. Get the full app.';
   el['end-note'].textContent = truncated
     ? 'The app analyzes the whole file, with Fast analysis, Acoustic events, MIDI, video export and more.'
-    : 'The app opens whole folders, with more analysis modes, MIDI and video export.';
+    : 'The app adds Fast analysis, Acoustic events, MIDI, and video and WAV export.';
 }
 
 // ---- auto volume (TransportBar's Auto volume toggle) -----------------------------------------------------------

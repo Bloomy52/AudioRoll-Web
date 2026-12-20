@@ -3,7 +3,7 @@
 import createDecoder from '../wasm/decoder.js';
 
 const ERRORS = {
-  1: "That file couldn't be opened. Is it an audio file?",
+  1: "That file couldn't be opened. Is it an audio or video file?",
   2: 'No audio found in that file.',
   3: "That audio couldn't be decoded.",
   4: 'That file is too large for the demo. Try a smaller one.',

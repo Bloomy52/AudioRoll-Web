@@ -9,6 +9,4 @@ export const FADE_OUT_SECONDS = 1.5;
 export const REPO_URL = 'https://github.com/Bloomy52/AudioRoll-Web';
 export const APP_URL = 'https://github.com/Bloomy52/AudioRoll';
 export const RELEASES_URL = 'https://github.com/Bloomy52/AudioRoll/releases';
-export const CORE_VERSION = 'v1.2.0'; // The pinned vendor/AudioRoll tag; keep in step with the submodule.
-
-export const LOCKED_MODES = ['Fast', 'AER', 'Lead vocal', 'MIDI sidecar', 'Spatial audio', 'Video export', 'WAV export'];
+export const CORE_VERSION = 'v1.2.0'; // The app's project(VERSION) at the vendor/AudioRoll commit; keep in step with it.
