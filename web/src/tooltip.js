@@ -24,6 +24,9 @@ const passive = el => el.getAttribute('aria-disabled') === 'true' || !el.matches
 
 function place(el) {
   box.textContent = el.dataset.tip;
+  // Measure from the window's corner: a fixed box with automatic width only grows as far as the window's right edge, so
+  // measuring where the last tip was left would narrow and rewrap this one by however far right that was.
+  box.style.left = '0px'; box.style.top = '0px';
   box.hidden = false;
   const r = el.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
   const x = Math.min(Math.max(MARGIN, r.left + (r.width - w) / 2), innerWidth - w - MARGIN);
