@@ -1,5 +1,8 @@
 // Minimal audio decoder on libavformat/libavcodec/libswresample. Reads a file path (WORKERFS or MEMFS), returns
 // interleaved stereo s16 at the file's own sample rate (as the app does), at most max_seconds long.
+// As in the app (src/ffmpeg_audio.cpp, gui/jobs.cpp): `track` is the n-th audio stream, as ffmpeg's 0:a:n, and the
+// first by default; its channels are never mixed down. `pair` picks two of them (channels 2p and 2p + 1, or 2p alone,
+// doubled, when it is the last of an odd count), played as they are. Every audio stream is described, for the picker.
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
@@ -10,14 +13,26 @@
 #include <emscripten.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 // Anything above this is resampled down: the analysis cost grows with the rate and nothing above 24 kHz matters to it.
 #define ARD_MAX_RATE 48000
 
-typedef struct { int16_t* pcm; uint32_t frames; uint32_t rate; uint32_t channels; int error; } Decoded;
+#define ARD_MAX_TRACKS 32
+typedef struct { uint32_t channels; const char* codec; char* language; char* title; } Track;
+typedef struct {
+  int16_t* pcm; uint32_t frames; uint32_t rate; uint32_t channels; int error;
+  uint32_t track_count; Track tracks[ARD_MAX_TRACKS];
+} Decoded;
 enum { ARD_OK = 0, ARD_OPEN = 1, ARD_NO_AUDIO = 2, ARD_DECODE = 3, ARD_MEMORY = 4 };
 
-static int append(Decoded* d, size_t* cap, const int16_t* src, int frames, uint32_t limit) {
+static char* copy_tag(AVDictionary* meta, const char* key) {
+  const AVDictionaryEntry* e = av_dict_get(meta, key, NULL, 0);
+  return e && e->value[0] ? strdup(e->value) : NULL;
+}
+
+// `src` holds `width` channels a frame; `left` and `right` are the two that are kept.
+static int append(Decoded* d, size_t* cap, const int16_t* src, int frames, int width, int left, int right, uint32_t limit) {
   if (d->frames + (uint32_t)frames > limit) frames = (int)(limit - d->frames);
   if (frames <= 0) return 0;
   if (d->frames + (size_t)frames > *cap) {
@@ -28,23 +43,24 @@ static int append(Decoded* d, size_t* cap, const int16_t* src, int frames, uint3
     if (!grown) return -1;
     d->pcm = grown; *cap = next;
   }
-  for (int i = 0; i < frames * 2; i++) d->pcm[(size_t)d->frames * 2 + i] = src[i];
+  int16_t* out = d->pcm + (size_t)d->frames * 2;
+  for (int i = 0; i < frames; i++) { out[2 * i] = src[i * width + left]; out[2 * i + 1] = src[i * width + right]; }
   d->frames += (uint32_t)frames;
   return frames;
 }
 
-static int convert(Decoded* d, size_t* cap, SwrContext* swr, const AVFrame* in, uint32_t limit) {
+static int convert(Decoded* d, size_t* cap, SwrContext* swr, const AVFrame* in, int width, int left, int right, uint32_t limit) {
   int out_n = swr_get_out_samples(swr, in ? in->nb_samples : 0) + 32;
-  int16_t* tmp = av_malloc((size_t)out_n * 4);
+  int16_t* tmp = av_malloc((size_t)out_n * width * 2);
   if (!tmp) return -1;
   uint8_t* out[1] = { (uint8_t*)tmp };
   int got = swr_convert(swr, out, out_n, in ? (const uint8_t**)in->extended_data : NULL, in ? in->nb_samples : 0);
-  int r = got > 0 ? append(d, cap, tmp, got, limit) : 0;
+  int r = got > 0 ? append(d, cap, tmp, got, width, left, right, limit) : 0;
   av_free(tmp);
   return r;
 }
 
-EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds) {
+EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds, int track, int pair) {
   av_log_set_level(AV_LOG_QUIET); // Timestamp nags on mp3 padding are not errors.
   Decoded* d = calloc(1, sizeof *d);
   AVFormatContext* fmt = NULL; AVCodecContext* ctx = NULL; SwrContext* swr = NULL;
@@ -52,24 +68,44 @@ EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds) {
   size_t cap = 0; uint32_t limit = 0;
   if (!d || !pkt || !frame) { if (d) d->error = ARD_MEMORY; goto done; }
   if (avformat_open_input(&fmt, path, NULL, NULL) < 0 || avformat_find_stream_info(fmt, NULL) < 0) { d->error = ARD_OPEN; goto done; }
-  const AVCodec* codec = NULL;
-  int index = av_find_best_stream(fmt, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
-  if (index < 0 || !codec) { d->error = ARD_NO_AUDIO; goto done; }
+  int index = -1;
+  for (unsigned i = 0; i < fmt->nb_streams; i++) {
+    const AVStream* st = fmt->streams[i];
+    if (st->codecpar->codec_type != AVMEDIA_TYPE_AUDIO) continue;
+    if ((int)d->track_count == track) index = (int)i;
+    if (d->track_count == ARD_MAX_TRACKS) continue;
+    Track* t = &d->tracks[d->track_count++];
+    t->channels = (uint32_t)st->codecpar->ch_layout.nb_channels;
+    t->codec = avcodec_get_name(st->codecpar->codec_id);
+    t->language = copy_tag(st->metadata, "language");
+    t->title = copy_tag(st->metadata, "title");
+    if (!t->title) t->title = copy_tag(st->metadata, "handler_name");
+  }
+  if (index < 0) { d->error = ARD_NO_AUDIO; goto done; }
+  const AVCodec* codec = avcodec_find_decoder(fmt->streams[index]->codecpar->codec_id);
+  if (!codec) { d->error = ARD_DECODE; goto done; }
   ctx = avcodec_alloc_context3(codec);
   if (!ctx || avcodec_parameters_to_context(ctx, fmt->streams[index]->codecpar) < 0 || avcodec_open2(ctx, codec, NULL) < 0) { d->error = ARD_DECODE; goto done; }
   if (ctx->sample_rate < 8000) { d->rate = (uint32_t)ctx->sample_rate; goto done; }
   d->rate = (uint32_t)(ctx->sample_rate > ARD_MAX_RATE ? ARD_MAX_RATE : ctx->sample_rate);
   limit = (uint32_t)(max_seconds * d->rate);
-  AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-  AVChannelLayout in_layout = ctx->ch_layout;
-  d->channels = (uint32_t)in_layout.nb_channels; // The source's own count, for the facts line; output is always stereo.
-  if (in_layout.nb_channels == 0) av_channel_layout_default(&in_layout, 2);
-  if (swr_alloc_set_opts2(&swr, &stereo, AV_SAMPLE_FMT_S16, (int)d->rate, &in_layout, ctx->sample_fmt, ctx->sample_rate, 0, NULL) < 0 || swr_init(swr) < 0) { d->error = ARD_DECODE; goto done; }
+  // Every channel comes out as it went in (only the sample format and rate change), in the stream's own order, as
+  // ffmpeg writes them to the app's WAV pipe. The pair is then taken from them.
+  AVChannelLayout layout = { 0 };
+  int width = ctx->ch_layout.nb_channels > 0 ? ctx->ch_layout.nb_channels : 2;
+  if (ctx->ch_layout.order == AV_CHANNEL_ORDER_NATIVE || ctx->ch_layout.order == AV_CHANNEL_ORDER_CUSTOM) av_channel_layout_copy(&layout, &ctx->ch_layout);
+  else av_channel_layout_default(&layout, width);
+  d->channels = (uint32_t)width; // The source's own count, for the facts line and the channel picker.
+  int left = pair * 2, right = left + 1 < width ? left + 1 : left;
+  if (pair < 0 || left >= width) { av_channel_layout_uninit(&layout); d->error = ARD_NO_AUDIO; goto done; }
+  int set = swr_alloc_set_opts2(&swr, &layout, AV_SAMPLE_FMT_S16, (int)d->rate, &layout, ctx->sample_fmt, ctx->sample_rate, 0, NULL);
+  av_channel_layout_uninit(&layout);
+  if (set < 0 || swr_init(swr) < 0) { d->error = ARD_DECODE; goto done; }
 
   while (d->frames < limit && av_read_frame(fmt, pkt) >= 0) {
     if (pkt->stream_index == index && avcodec_send_packet(ctx, pkt) >= 0) {
       while (avcodec_receive_frame(ctx, frame) >= 0) {
-        int r = convert(d, &cap, swr, frame, limit);
+        int r = convert(d, &cap, swr, frame, width, left, right, limit);
         av_frame_unref(frame);
         if (r < 0) { d->error = ARD_MEMORY; goto done; }
       }
@@ -78,8 +114,8 @@ EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds) {
   }
   if (d->frames < limit) { // Drain the decoder, then the resampler.
     avcodec_send_packet(ctx, NULL);
-    while (avcodec_receive_frame(ctx, frame) >= 0) { convert(d, &cap, swr, frame, limit); av_frame_unref(frame); }
-    convert(d, &cap, swr, NULL, limit);
+    while (avcodec_receive_frame(ctx, frame) >= 0) { convert(d, &cap, swr, frame, width, left, right, limit); av_frame_unref(frame); }
+    convert(d, &cap, swr, NULL, width, left, right, limit);
   }
   if (!d->frames) d->error = ARD_DECODE;
 done:
@@ -93,4 +129,13 @@ EMSCRIPTEN_KEEPALIVE uint32_t ard_frames(const Decoded* d) { return d->frames; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_rate(const Decoded* d) { return d->rate; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_channels(const Decoded* d) { return d->channels; }
 EMSCRIPTEN_KEEPALIVE int ard_error(const Decoded* d) { return d->error; }
-EMSCRIPTEN_KEEPALIVE void ard_free(Decoded* d) { if (d) { free(d->pcm); free(d); } }
+EMSCRIPTEN_KEEPALIVE uint32_t ard_track_count(const Decoded* d) { return d->track_count; }
+EMSCRIPTEN_KEEPALIVE uint32_t ard_track_channels(const Decoded* d, uint32_t i) { return i < d->track_count ? d->tracks[i].channels : 0; }
+EMSCRIPTEN_KEEPALIVE const char* ard_track_codec(const Decoded* d, uint32_t i) { return i < d->track_count ? d->tracks[i].codec : NULL; }
+EMSCRIPTEN_KEEPALIVE const char* ard_track_language(const Decoded* d, uint32_t i) { return i < d->track_count ? d->tracks[i].language : NULL; }
+EMSCRIPTEN_KEEPALIVE const char* ard_track_title(const Decoded* d, uint32_t i) { return i < d->track_count ? d->tracks[i].title : NULL; }
+EMSCRIPTEN_KEEPALIVE void ard_free(Decoded* d) {
+  if (!d) return;
+  for (uint32_t i = 0; i < d->track_count; i++) { free(d->tracks[i].language); free(d->tracks[i].title); }
+  free(d->pcm); free(d);
+}

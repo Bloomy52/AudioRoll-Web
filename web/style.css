@@ -139,6 +139,9 @@ p { margin: 0; }
 .now h1 { margin: 0; font: 700 34px/1.2 var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar { display: flex; align-items: flex-start; gap: 8px; }
 .toolbar .flow { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+/* StreamStage.qml: a label and a PillComboBox, 6 apart; the box fits its text, at least 112 wide */
+.pick { display: flex; align-items: center; gap: 6px; flex: none; }
+.pick .combo { min-width: 112px; }
 .hint { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stage { position: relative; flex: 1; min-height: 160px; display: flex; }
 
