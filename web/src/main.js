@@ -1,4 +1,5 @@
-import { MIN_SECONDS, MAX_SECONDS, RELEASES_URL, REPO_URL, CORE_VERSION } from './config.js';
+import { MIN_SECONDS, MAX_SECONDS, RELEASES_URL, REPO_URL, APP_URL } from './config.js';
+import { CORE_VERSION, CORE_COMMIT } from '../wasm/build.js';
 import { decode, DecodeError } from './decode.js';
 import { analyze } from './analyze.js';
 import { Roll } from './roll.js';
@@ -20,7 +21,9 @@ const slide = input => input.style.setProperty('--p', `${(100 * (input.value - i
 
 // ---- static text -----------------------------------------------------------------------------------------------
 document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECONDS));
-el['core-version'].textContent = CORE_VERSION;
+// The core the demo was built from, linked to its exact commit: it tracks AudioRoll's main, which may be past a release.
+el['core-version'].textContent = `v${CORE_VERSION} at ${CORE_COMMIT.slice(0, 7)}`;
+el['core-version'].href = `${APP_URL}/tree/${CORE_COMMIT}`;
 for (const id of ['get-app', 'end-get', 'empty-get', 'releases']) el[id].href = RELEASES_URL;
 // The app's status line counts its notices and lists them a line each; the demo has one, its own limits.
 setTip(el.notices, [

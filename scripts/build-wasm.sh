@@ -33,4 +33,15 @@ for m in analysis decoder; do
   mv web/wasm/$m.wasm web/wasm/$m.$h.wasm
   sed -i.bak "s/$m\.wasm/$m.$h.wasm/g" web/wasm/$m.js && rm web/wasm/$m.js.bak
 done
+# Record which AudioRoll core went in, for the demo to show: the app's project(VERSION) and the exact commit. Read from
+# git, since the sparse checkout leaves CMakeLists.txt off disk and the CI clone is too shallow to have tags.
+core_version=$(git -C vendor/AudioRoll show HEAD:CMakeLists.txt | sed -nE 's/^project\(AudioRoll VERSION ([0-9][0-9.]*).*/\1/p' | head -1)
+core_commit=$(git -C vendor/AudioRoll rev-parse HEAD)
+if [ -z "$core_version" ]; then echo "could not read the AudioRoll version from vendor/AudioRoll/CMakeLists.txt" >&2; exit 1; fi
+cat > web/wasm/build.js <<EOF
+// Written by scripts/build-wasm.sh from vendor/AudioRoll; do not edit.
+export const CORE_VERSION = '$core_version';
+export const CORE_COMMIT = '$core_commit';
+EOF
+echo "AudioRoll core $core_version at ${core_commit:0:7}"
 ls -l web/wasm

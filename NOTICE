@@ -2,10 +2,11 @@ AudioRoll-Web
 Copyright (C) Louie Bloomberg. Licensed under the GNU General Public License v3 (see LICENSE).
 
 Bundled and linked components
-- AudioRoll core (vendor/AudioRoll, pinned tag; src/spectrogram.cpp and src/rollhints.cpp): GPLv3.
+- AudioRoll core (vendor/AudioRoll, tracking main; the build records the exact commit in web/wasm/build.js, and the
+  demo shows and links it; src/spectrogram.cpp and src/rollhints.cpp): GPLv3.
 - FFmpeg n9.1 (libavformat, libavcodec, libavutil, libswresample), built decode-only with no external libraries and
   without --enable-gpl or --enable-nonfree (scripts/ffmpeg-flags.sh): LGPL 2.1 or later. Source: https://github.com/FFmpeg/FFmpeg
   The libraries are statically linked into web/wasm/decoder.*.wasm; rebuild with scripts/build-ffmpeg.sh to relink.
-  LOUIE TO CONFIRM: licence line from the built config.h reads "LGPL version 2.1 or later".
+  The build's configure reports "License: LGPL version 2.1 or later".
 - Emscripten 7.0.5 runtime (MIT / University of Illinois-NCSA): https://github.com/emscripten-core/emscripten
 - Fonts Figtree and Bricolage Grotesque: SIL Open Font License 1.1 (web/fonts/OFL-*.txt).
