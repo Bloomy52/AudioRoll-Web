@@ -1,6 +1,6 @@
 import { MIN_SECONDS, MAX_SECONDS, RELEASES_URL, REPO_URL, APP_URL } from './config.js';
 import { CORE_VERSION, CORE_COMMIT } from '../wasm/build.js';
-import { decode, DecodeError } from './decode.js';
+import { decode, DecodeError, trackLabel, channelPairs } from './decode.js';
 import { analyze } from './analyze.js';
 import { Roll } from './roll.js';
 import { Player } from './player.js';
@@ -114,6 +114,9 @@ let player = null, roll = null, job = null, token = 0, raf = 0;
 let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = MIN_SECONDS;
 let peaks = null, autoGainDb = 0, clipGain = 1, autoVolume = true, repeat = false, showWaveform = false;
 let facts = { channels: 2, rate: 0 };
+// The open file's audio tracks and the track and channel pair being heard, as the app keeps them per sound.
+const FIRST = { track: 0, pair: 0 };
+let tracks = [], heard = FIRST;
 let exportChosen = false;
 
 const entryOf = sel => library?.scenes[sel.scene]?.entries[sel.id];
@@ -223,6 +226,29 @@ const colourCombo = new Combo(el['colour-combo'], {
   onPick: i => { if (roll) { roll.setColorMode(i ? 'stereo' : 'pitch'); dirty = true; } },
 });
 
+// ---- Audio track and Listen to channels (StreamStage.qml) -----------------------------------------------------
+const trackCombo = new Combo(el['track-combo'], {
+  label: 'Audio track', items: [],
+  onPick: i => switchTo({ track: i, pair: 0 }, trackLabel(i, tracks[i])),
+});
+const pairCombo = new Combo(el['pair-combo'], {
+  label: 'Playback channels', items: [],
+  onPick: i => switchTo({ track: heard.track, pair: i }, `channels ${channelPairs(facts.channels)[i]}`),
+});
+function renderPickers() {
+  const labels = tracks.map((t, i) => trackLabel(i, t)), pairs = channelPairs(facts.channels);
+  el['track-pick'].hidden = labels.length <= 1;
+  el['pair-pick'].hidden = pairs.length <= 1;
+  trackCombo.setItems(labels); trackCombo.set(heard.track);
+  pairCombo.setItems(pairs); pairCombo.set(heard.pair);
+}
+// As Studio::selectAudioTrack and selectChannelPair: load the sound again with the new choice and say what is heard.
+// A choice that cannot be decoded goes back to the one before it, with the reason in the status line.
+function switchTo(pick, what) {
+  if (!current) return;
+  selectEntry(current.scene, current.id, { pick, back: heard, ok: `Listening to ${what}`, failed: `Could not switch to ${what}` });
+}
+
 function describe() {
   const entry = current && entryOf(current);
   if (!entry) return '';
@@ -286,6 +312,7 @@ function reset() {
   job?.cancel(); job = null;
   cancelAnimationFrame(raf); raf = 0;
   player?.destroy(); player = null; roll = null; peaks = null; autoGainDb = 0; clipGain = 1;
+  el['track-pick'].hidden = true; el['pair-pick'].hidden = true;
 }
 
 function fail(entry, message, statusText) {
@@ -294,7 +321,7 @@ function fail(entry, message, statusText) {
   setPhase('error', statusText || message);
 }
 
-async function selectEntry(scene, id) {
+async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', failed = '', error = false } = {}) {
   reset();
   const mine = token;
   current = { scene, id };
@@ -309,23 +336,25 @@ async function selectEntry(scene, id) {
   el['busy-text'].textContent = `Loading ${entry.name}…`;
   setPhase('loading');
   try {
-    const { pcm, rate, channels } = await decode(entry.file, MAX_SECONDS);
+    const { pcm, rate, channels, tracks: found } = await decode(entry.file, MAX_SECONDS, pick);
     if (mine !== token) return;
     const decoded = pcm.length / 2 / rate;
     if (decoded < 1) throw new DecodeError('That clip is too short to show. Try a longer one.');
     facts = { rate, channels };
+    tracks = found; heard = pick;
+    renderPickers();
     el['analysing-text'].textContent = 'Finding notes…';
     el['analysing-note'].textContent = '';
     job = analyze(pcm, rate, (seconds, clip) => {
       if (mine !== token) return;
       // The clip length is known once the device is timed: playback starts being available then, as in the app,
       // where the sound plays while its analysis runs.
-      startPlayer(pcm, rate, clip, decoded);
+      startPlayer(pcm, rate, clip, decoded, ok, error);
       el['analysing-note'].textContent = seconds >= 3 ? `About ${Math.round(seconds)} seconds on this device` : '';
     });
     const result = await job.promise;
     if (mine !== token) return;
-    if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded);
+    if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded, ok, error);
     console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${result.clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
     roll = new Roll(el.roll, result.grid);
     roll.setFall(DEFAULT_FALL);
@@ -336,11 +365,13 @@ async function selectEntry(scene, id) {
   } catch (e) {
     if (mine !== token) return;
     console.error(e);
-    fail(entry, e instanceof DecodeError ? e.message : `That didn't work: ${e.message}`);
+    const message = e instanceof DecodeError ? e.message : `That didn't work: ${e.message}`;
+    if (back) { selectEntry(scene, id, { pick: back, ok: `${failed}: ${message}`, error: true }); return; }
+    fail(entry, message);
   }
 }
 
-function startPlayer(pcm, rate, clip, decoded) {
+function startPlayer(pcm, rate, clip, decoded, status = '', error = false) {
   clipSeconds = clip;
   truncated = clipSeconds >= MAX_SECONDS - 0.05 || decoded > clipSeconds + 0.05;
   const trimmed = pcm.slice(0, Math.floor(clipSeconds * rate) * 2);
@@ -356,7 +387,7 @@ function startPlayer(pcm, rate, clip, decoded) {
   el.scrub.max = String(player.duration); el.scrub.value = '0'; slide(el.scrub);
   el['time-total'].textContent = `of ${clock(player.duration)}`;
   view = 0; lastFrame = 0; dirty = true;
-  setStatus(`${entryOf(current).name} ready — ${rate} Hz, ${player.duration.toFixed(1)} s`);
+  setStatus(status || `${entryOf(current).name} ready — ${rate} Hz, ${player.duration.toFixed(1)} s`, error);
   setPhase('analysing');
   syncTransport();
   raf = requestAnimationFrame(frame);

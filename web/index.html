@@ -101,6 +101,9 @@
       <div class="flow">
         <div class="combo" id="analysis-combo"></div>
         <button class="toggle on" id="percussion" type="button" aria-pressed="true" data-tip="Blend percussion into the roll. Different impacts use different keys based on their frequency content.">Percussion</button>
+        <!-- StreamStage.qml's pickers, shown only for a file with more than one audio track or channel pair -->
+        <div class="pick" id="track-pick" hidden><span>Audio track</span><div class="combo" id="track-combo"></div></div>
+        <div class="pick" id="pair-pick" hidden><span>Listen to channels</span><div class="combo" id="pair-combo"></div></div>
       </div>
       <button class="toggle" id="waveform-toggle" type="button" aria-pressed="false">Waveform</button>
       <div class="combo" id="colour-combo"></div>
