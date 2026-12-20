@@ -88,7 +88,9 @@ EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds, i
   if (!ctx || avcodec_parameters_to_context(ctx, fmt->streams[index]->codecpar) < 0 || avcodec_open2(ctx, codec, NULL) < 0) { d->error = ARD_DECODE; goto done; }
   if (ctx->sample_rate < 8000) { d->rate = (uint32_t)ctx->sample_rate; goto done; }
   d->rate = (uint32_t)(ctx->sample_rate > ARD_MAX_RATE ? ARD_MAX_RATE : ctx->sample_rate);
-  limit = (uint32_t)(max_seconds * d->rate);
+  // A limit past what a frame count can hold (or not a number, such as Infinity) means the whole stream.
+  const double wanted = max_seconds * d->rate;
+  limit = wanted >= 0 && wanted < (double)UINT32_MAX ? (uint32_t)wanted : UINT32_MAX;
   // Every channel comes out as it went in (only the sample format and rate change), in the stream's own order, as
   // ffmpeg writes them to the app's WAV pipe. The pair is then taken from them.
   AVChannelLayout layout = { 0 };

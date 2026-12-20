@@ -1,19 +1,18 @@
 // Analysis worker. Owns the WASM module; nothing else touches it.
-// In:  {type:'analyze', pcm:Int16Array (interleaved stereo), rate, opts:{minSeconds,maxSeconds,targetSeconds,probeSeconds,safety}}
+// In:  {type:'analyze', pcm:Int16Array (interleaved stereo), rate, module:URL, entry:export name, opts:{minSeconds,maxSeconds,targetSeconds,probeSeconds,safety}}
 // Out: {type:'estimate', seconds, clipSeconds} then {type:'done', grid, clipSeconds, measured} | {type:'error', message}
-import createAnalysis from '../wasm/analysis.js';
-
+// The module comes from the page (an Emscripten ES module), loaded once per worker.
 let modulePromise;
-const load = () => (modulePromise ??= createAnalysis());
+const load = url => (modulePromise ??= import(url).then(m => m.default()));
 
-function run(M, pcm, frames, rate) {
+function run(M, analyse, pcm, frames, rate) {
   const bytes = frames * 4;
   const ptr = M._malloc(bytes);
   if (!ptr) throw new Error('out of memory');
   try {
     M.HEAP16.set(pcm.subarray(0, frames * 2), ptr >> 1); // HEAP16 is re-read: the heap may have grown.
     const t0 = performance.now();
-    const h = M._ar_analyze(ptr, frames, rate);
+    const h = analyse(ptr, frames, rate);
     return { h, ms: performance.now() - t0 };
   } finally {
     M._free(ptr);
@@ -36,7 +35,9 @@ function takeGrid(M, h) {
 self.onmessage = async ({ data }) => {
   if (data.type !== 'analyze') return;
   try {
-    const M = await load();
+    const M = await load(data.module);
+    const analyse = M[`_${data.entry}`];
+    if (typeof analyse !== 'function') throw new Error(`The analysis module has no ${data.entry}.`);
     const { pcm, rate, opts } = data;
     const total = Math.floor(pcm.length / 2);
     const available = total / rate;
@@ -46,7 +47,7 @@ self.onmessage = async ({ data }) => {
     // Time a short stretch to learn this device's speed: it picks the clip length and paces the progress bar.
     const probeFrames = Math.min(total, Math.round(opts.probeSeconds * rate));
     if (available > 6 && probeFrames > rate) {
-      const p = run(M, pcm, probeFrames, rate);
+      const p = run(M, analyse, pcm, probeFrames, rate);
       if (p.h) M._ar_free(p.h);
       perSecondMs = (p.ms / (probeFrames / rate)) * opts.safety;
       if (available > opts.minSeconds) {
@@ -58,7 +59,7 @@ self.onmessage = async ({ data }) => {
 
     const frames = Math.floor(clipSeconds * rate);
     const t0 = performance.now();
-    const { h } = run(M, pcm, frames, rate);
+    const { h } = run(M, analyse, pcm, frames, rate);
     if (!h) throw new Error('The analysis could not read that audio.');
     const grid = takeGrid(M, h);
     M._ar_free(h);
