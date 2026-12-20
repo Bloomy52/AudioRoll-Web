@@ -86,6 +86,11 @@ p { margin: 0; }
 /* Sidebar's "N notices" counter, which the demo uses for its own limits */
 .status .notices { flex: none; margin-left: auto; color: var(--marigold); cursor: default; }
 
+/* Qt Basic ToolTip with Main.qml's palette: square, surface fill, divider edge, padding 6, the system font. It is as wide
+   as its text up to 480 px (the app's run to the window's width), and keeps the line breaks it is given. */
+.tooltip { position: fixed; z-index: 100; max-width: min(480px, calc(100vw - 12px)); white-space: pre-line; padding: 6px; border: 1px solid var(--divider);
+  background: var(--surface); color: var(--fg); font: 400 13px/1.3 system-ui, sans-serif; pointer-events: none; }
+
 /* PillButton.qml: 34 high, radius 8, label + 28 */
 .pill { display: inline-flex; align-items: center; justify-content: center; height: 34px; padding: 0 14px; border: 0; border-radius: 8px;
   background: var(--control); color: var(--fg); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; text-decoration: none; }
@@ -121,8 +126,8 @@ p { margin: 0; }
 .option { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--fg); font-size: 13px; text-align: left; cursor: pointer; white-space: nowrap; }
 .option.current { background: var(--ink); font-weight: 600; }
 .option:hover, .option.highlighted { background: var(--control-hi); }
-.option:disabled { cursor: default; color: var(--fg-dim); }
-.option:disabled:hover { background: transparent; }
+.option[aria-disabled="true"] { cursor: default; color: var(--fg-dim); }
+.option[aria-disabled="true"]:hover:not(.highlighted) { background: transparent; }
 .option .tag { margin-left: auto; font-size: 11px; color: var(--marigold); font-weight: 500; }
 #scene-combo { width: 100%; }
 #analysis-combo { width: 156px; }
