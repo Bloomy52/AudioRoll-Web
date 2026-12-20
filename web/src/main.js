@@ -1,8 +1,8 @@
-import { MIN_SECONDS, MAX_SECONDS, RELEASES_URL, REPO_URL, APP_URL } from './config.js';
+import { RELEASES_URL, REPO_URL, APP_URL } from './config.js';
+import { setup, modeById } from './setup.js';
 import { CORE_VERSION, CORE_COMMIT } from '../wasm/build.js';
 import { decode, DecodeError, trackLabel, channelPairs } from './decode.js';
 import { analyze } from './analyze.js';
-import { Roll } from './roll.js';
 import { Player } from './player.js';
 import { fromFile, fromFolder, fromDrop } from './library.js';
 import { peaksOf, playbackGainDb, antiClipGain, playbackLevel } from './levels.js';
@@ -20,17 +20,15 @@ const hz = rate => (rate >= 1000 ? `${(rate / 1000).toFixed(rate % 1000 ? 2 : 0)
 const slide = input => input.style.setProperty('--p', `${(100 * (input.value - input.min)) / ((input.max - input.min) || 1)}%`);
 
 // ---- static text -----------------------------------------------------------------------------------------------
-document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECONDS));
+document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = setup.minSeconds));
+el.file.accept = setup.accept;
 // The core the demo was built from, linked to its exact commit: it tracks AudioRoll's main, which may be past a release.
 el['core-version'].textContent = `v${CORE_VERSION} at ${CORE_COMMIT.slice(0, 7)}`;
 el['core-version'].href = `${APP_URL}/tree/${CORE_COMMIT}`;
 for (const id of ['get-app', 'end-get', 'empty-get', 'releases']) el[id].href = RELEASES_URL;
-// The app's status line counts its notices and lists them a line each; the demo has one, its own limits.
-setTip(el.notices, [
-  `Web demo: the first ${MIN_SECONDS} seconds of a file (up to ${MAX_SECONDS} on a fast device), in Detailed notes.`,
-  'Fast analysis, Acoustic events, MIDI playback, and video and WAV export are in the desktop app.',
-  'Everything runs on this device; nothing is uploaded.',
-].join('\n'));
+// The app's status line counts its notices and lists them a line each; the page has one, its own limits.
+el.notices.hidden = !setup.notices.length;
+setTip(el.notices, setup.notices.join('\n'));
 el['demo-source'].href = REPO_URL;
 el['open-file'].textContent = mac ? 'Open file ⌘O' : 'Open file';
 setTip(el['open-file'], mac ? '' : 'Ctrl+O');
@@ -111,7 +109,7 @@ let library = null, sceneFilter = -1, kindFilter = '', textFilter = '';
 let current = null;            // { scene, id }
 let phase = 'idle';            // idle | loading | analysing | ready | ended | error | locked (a file only the app plays)
 let player = null, roll = null, job = null, token = 0, raf = 0;
-let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = MIN_SECONDS;
+let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = setup.minSeconds;
 let peaks = null, autoGainDb = 0, clipGain = 1, autoVolume = true, repeat = false, showWaveform = false;
 let facts = { channels: 2, rate: 0 };
 // The open file's audio tracks and the track and channel pair being heard, as the app keeps them per sound.
@@ -213,13 +211,11 @@ function openLibrary(lib, label) {
 
 // ---- main column -----------------------------------------------------------------------------------------------
 new Combo(el['analysis-combo'], {
-  label: 'Audio note analysis', index: 1,
-  title: 'Detailed notes reduces overtones and noise. Fast analysis and Acoustic events are in the desktop app, with Basic Pitch on macOS.',
-  items: [
-    { label: 'Fast analysis', disabled: true, tag: 'App', title: 'Fast analysis shows spectrum energy. It is in the desktop app.' },
-    { label: 'Detailed notes' },
-    { label: 'Acoustic events', disabled: true, tag: 'App', title: 'Acoustic events rebuilds each note and drum hit over time. It is in the desktop app.' },
-  ],
+  label: 'Audio note analysis', index: Math.max(0, setup.modes.findIndex(m => m.id === setup.mode)),
+  title: setup.modeTitle,
+  items: setup.modes.map(({ label, locked, tag, title }) => ({ label, disabled: !!locked, tag, title })),
+  // A new mode analyses the open sound again, keeping its track and channel pair.
+  onPick: i => { setup.mode = setup.modes[i].id; if (current && entryOf(current)?.kind !== 'midi') selectEntry(current.scene, current.id, { pick: heard }); },
 });
 const colourCombo = new Combo(el['colour-combo'], {
   label: 'Colour by', items: ['Colour by pitch', 'Colour by stereo'],
@@ -275,7 +271,7 @@ function setPhase(next, message = '') {
   const entry = current && entryOf(current);
   el.title.textContent = entry ? entry.name : (library ? 'Choose a file' : 'Welcome');
   // Main.qml's window title, with the demo named in it.
-  document.title = `${entry ? `${entry.name} — ` : library ? `${library.name} — ` : ''}AudioRoll web demo`;
+  document.title = `${entry ? `${entry.name} — ` : library ? `${library.name} — ` : ''}${setup.appName}`;
   el.facts.textContent = describe();
   el.facts.hidden = !el.facts.textContent;
 
@@ -338,7 +334,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
   el['busy-text'].textContent = `Loading ${entry.name}…`;
   setPhase('loading');
   try {
-    const { pcm, rate, channels, tracks: found } = await decode(entry.file, MAX_SECONDS, pick);
+    const { pcm, rate, channels, tracks: found } = await decode(entry.file, setup.maxSeconds, pick);
     if (mine !== token) return;
     const decoded = pcm.length / 2 / rate;
     if (decoded < 1) throw new DecodeError('That clip is too short to show. Try a longer one.');
@@ -357,12 +353,12 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       // where the sound plays while its analysis runs.
       startPlayer(pcm, rate, clip, decoded, ok, error);
       el['analysing-note'].textContent = seconds >= 3 ? `About ${Math.round(seconds)} seconds on this device` : '';
-    });
+    }, modeById(setup.mode));
     const result = await job.promise;
     if (mine !== token) return;
     if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded, ok, error);
     console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${result.clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
-    roll = new Roll(el.roll, result.grid);
+    roll = setup.createRoll(el.roll, result.grid, setup.mode);
     roll.setFall(DEFAULT_FALL);
     roll.setColorMode(colourCombo.index ? 'stereo' : 'pitch');
     roll.setPercussion(el.percussion.classList.contains('on'));
@@ -384,7 +380,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
 
 function startPlayer(pcm, rate, clip, decoded, status = '', error = false) {
   clipSeconds = clip;
-  truncated = clipSeconds >= MAX_SECONDS - 0.05 || decoded > clipSeconds + 0.05;
+  truncated = clipSeconds >= setup.maxSeconds - 0.05 || decoded > clipSeconds + 0.05;
   const trimmed = pcm.slice(0, Math.floor(clipSeconds * rate) * 2);
   peaks = peaksOf(trimmed);
   autoGainDb = playbackGainDb(trimmed, rate);
@@ -394,7 +390,7 @@ function startPlayer(pcm, rate, clip, decoded, status = '', error = false) {
   player.setVolume(Number(el.volume.value));
   applyLevel();
   player.addEventListener('state', syncTransport);
-  player.addEventListener('ended', () => { if (!repeat) setPhase('ended', ''); showEnd(); });
+  player.addEventListener('ended', () => { if (!repeat && setup.endCard) { setPhase('ended', ''); showEnd(); } });
   el.scrub.max = String(player.duration); el.scrub.value = '0'; slide(el.scrub);
   el['time-total'].textContent = `of ${clock(player.duration)}`;
   view = 0; lastFrame = 0; dirty = true;
