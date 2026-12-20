@@ -9,4 +9,4 @@ export const FADE_OUT_SECONDS = 1.5;
 export const REPO_URL = 'https://github.com/Bloomy52/AudioRoll-Web';
 export const APP_URL = 'https://github.com/Bloomy52/AudioRoll';
 export const RELEASES_URL = 'https://github.com/Bloomy52/AudioRoll/releases';
-export const CORE_VERSION = 'v1.2.0'; // The app's project(VERSION) at the vendor/AudioRoll commit; keep in step with it.
+// The core's version and commit are not set here: scripts/build-wasm.sh writes them to web/wasm/build.js.
