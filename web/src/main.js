@@ -303,9 +303,14 @@ function setPhase(next, message = '') {
 }
 
 // ---- loading ---------------------------------------------------------------------------------------------------
+// Tells setup.onAnalysis, if set, how the running analysis is going (see setup.js).
+function report(event) {
+  try { setup.onAnalysis?.(event); } catch (e) { console.error(e); }
+}
+
 function reset() {
   token++;
-  job?.cancel(); job = null;
+  if (job) { job.cancel(); job = null; report({ phase: 'stopped' }); }
   cancelAnimationFrame(raf); raf = 0;
   player?.destroy(); player = null; roll = null; peaks = null; autoGainDb = 0; clipGain = 1;
   el['track-pick'].hidden = true; el['pair-pick'].hidden = true;
@@ -353,9 +358,13 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       // where the sound plays while its analysis runs.
       startPlayer(pcm, rate, clip, decoded, ok, error);
       el['analysing-note'].textContent = seconds >= 3 ? `About ${Math.round(seconds)} seconds on this device` : '';
+      report({ phase: 'estimate', seconds, clipSeconds: clip });
     }, modeById(setup.mode));
+    report({ phase: 'start', name: entry.name, mode: setup.mode, seconds: decoded, cancel: () => stopAnalysis(mine, entry) });
     const result = await job.promise;
     if (mine !== token) return;
+    job = null;
+    report({ phase: 'done', seconds: result.measured / 1000, clipSeconds: result.clipSeconds });
     if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded, ok, error);
     console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${result.clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
     roll = setup.createRoll(el.roll, result.grid, setup.mode);
@@ -368,6 +377,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     if (mine !== token) return;
     console.error(e);
     const message = e instanceof DecodeError ? e.message : `That didn't work: ${e.message}`;
+    if (job) { job = null; report({ phase: 'failed', message }); }
     if (back) { selectEntry(scene, id, { pick: back, ok: `${failed}: ${message}`, error: true }); return; }
     const found = e.tracks || [];
     if (pick.track + 1 < found.length) {
@@ -376,6 +386,16 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     }
     fail(entry, message);
   }
+}
+
+// Stops the analysis that `mine` started and goes back to choosing a file.
+function stopAnalysis(mine, entry) {
+  if (mine !== token || !job) return;
+  reset();
+  current = null;
+  renderList();
+  setStatus(`Stopped finding notes in ${entry.name}`);
+  setPhase('idle');
 }
 
 function startPlayer(pcm, rate, clip, decoded, status = '', error = false) {
