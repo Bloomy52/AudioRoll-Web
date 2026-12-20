@@ -321,7 +321,9 @@ function fail(entry, message, statusText) {
   setPhase('error', statusText || message);
 }
 
-async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', failed = '', error = false } = {}) {
+// The app always opens a file on its first audio track; its FFmpeg decodes them all. The demo's cannot, so a file opened
+// on a track it cannot decode goes on to the next one, listing every track in the picker and saying which were skipped.
+async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', failed = '', error = false, skipped = [] } = {}) {
   reset();
   const mine = token;
   current = { scene, id };
@@ -342,6 +344,10 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     if (decoded < 1) throw new DecodeError('That clip is too short to show. Try a longer one.');
     facts = { rate, channels };
     tracks = found; heard = pick;
+    if (skipped.length) {
+      const what = skipped.length === 1 ? `${skipped[0]} can't` : `${skipped.join(' and ')} can't`;
+      ok = `${what} be decoded in the web demo, so this is ${trackLabel(pick.track, found[pick.track])}.`;
+    }
     renderPickers();
     el['analysing-text'].textContent = 'Finding notes…';
     el['analysing-note'].textContent = '';
@@ -367,6 +373,11 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     console.error(e);
     const message = e instanceof DecodeError ? e.message : `That didn't work: ${e.message}`;
     if (back) { selectEntry(scene, id, { pick: back, ok: `${failed}: ${message}`, error: true }); return; }
+    const found = e.tracks || [];
+    if (pick.track + 1 < found.length) {
+      selectEntry(scene, id, { pick: { track: pick.track + 1, pair: 0 }, skipped: [...skipped, trackLabel(pick.track, found[pick.track])] });
+      return;
+    }
     fail(entry, message);
   }
 }

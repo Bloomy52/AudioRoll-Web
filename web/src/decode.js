@@ -28,7 +28,7 @@ export function decode(file, maxSeconds, { track = 0, pair = 0 } = {}) {
     const worker = new Worker(new URL('./decode-worker.js', import.meta.url), { type: 'module' });
     const done = (fn, v) => { worker.terminate(); fn(v); };
     worker.onmessage = ({ data }) => {
-      if (data.error) return done(reject, new DecodeError(data.error));
+      if (data.error) return done(reject, Object.assign(new DecodeError(data.error), { tracks: data.tracks || [] }));
       if (data.rate < 8000) return done(reject, new DecodeError('That audio has too low a sample rate to analyze.'));
       done(resolve, { pcm: data.pcm, rate: data.rate, channels: data.channels || 2, tracks: data.tracks });
     };

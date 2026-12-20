@@ -24,7 +24,8 @@ self.onmessage = async ({ data: { file, maxSeconds, track, pair } }) => {
       language: text(M._ard_track_language(d, i)), title: text(M._ard_track_title(d, i)),
     }));
     const error = M._ard_error(d), frames = M._ard_frames(d), rate = M._ard_rate(d), channels = M._ard_channels(d);
-    if (error || !frames) { M._ard_free(d); self.postMessage({ error: ERRORS[error] || ERRORS[3] }); return; }
+    // The tracks go back with an error too, so a file whose first track cannot be decoded can still play another.
+    if (error || !frames) { M._ard_free(d); self.postMessage({ error: ERRORS[error] || ERRORS[3], tracks }); return; }
     const at = M._ard_pcm(d) >> 1;
     const pcm = M.HEAP16.slice(at, at + frames * 2);
     M._ard_free(d);
