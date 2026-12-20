@@ -5,6 +5,7 @@ import { Roll } from './roll.js';
 import { Player } from './player.js';
 import { fromFile, fromFolder, fromDrop } from './library.js';
 import { peaksOf, playbackGainDb, antiClipGain, playbackLevel } from './levels.js';
+import { setTip } from './tooltip.js';
 
 const $ = id => document.getElementById(id);
 const el = new Proxy({}, { get: (cache, id) => (cache[id] ??= $(id)) });
@@ -21,16 +22,17 @@ const slide = input => input.style.setProperty('--p', `${(100 * (input.value - i
 document.querySelectorAll('.min-seconds').forEach(n => (n.textContent = MIN_SECONDS));
 el['core-version'].textContent = CORE_VERSION;
 for (const id of ['get-app', 'end-get', 'empty-get', 'releases']) el[id].href = RELEASES_URL;
-// The app's status line counts its notices; the demo has one, its own limits.
-el.notices.title = `Web demo: the first ${MIN_SECONDS} seconds of a file (up to ${MAX_SECONDS} on a fast device), in Detailed notes. `
-  + 'Fast analysis, Acoustic events, MIDI playback, and video and WAV export are in the desktop app. '
-  + 'Everything runs on this device; nothing is uploaded.';
-el.notices.setAttribute('aria-label', `1 notice. ${el.notices.title}`);
+// The app's status line counts its notices and lists them a line each; the demo has one, its own limits.
+setTip(el.notices, [
+  `Web demo: the first ${MIN_SECONDS} seconds of a file (up to ${MAX_SECONDS} on a fast device), in Detailed notes.`,
+  'Fast analysis, Acoustic events, MIDI playback, and video and WAV export are in the desktop app.',
+  'Everything runs on this device; nothing is uploaded.',
+].join('\n'));
 el['demo-source'].href = REPO_URL;
 el['open-file'].textContent = mac ? 'Open file ⌘O' : 'Open file';
-el['open-file'].title = mac ? '' : 'Ctrl+O';
+setTip(el['open-file'], mac ? '' : 'Ctrl+O');
 el['open-folder'].textContent = mac ? 'Open folder ⇧⌘O' : 'Open folder';
-el['open-folder'].title = `Scan a folder for audio and MIDI files.${mac ? '' : ' Ctrl+Shift+O'}`;
+setTip(el['open-folder'], `Scan a folder for audio and MIDI files.${mac ? '' : ' Ctrl+Shift+O'}`);
 if (!('webkitdirectory' in el.folder)) el['open-folder'].disabled = true;
 
 // ---- PillComboBox ----------------------------------------------------------------------------------------------
@@ -38,7 +40,8 @@ class Combo {
   constructor(host, { items, index = 0, label, title, onPick }) {
     this.host = host; this.onPick = onPick; this.index = index; this.open = false;
     host.innerHTML = '';
-    this.button = Object.assign(document.createElement('button'), { type: 'button', title: title || '' });
+    this.button = Object.assign(document.createElement('button'), { type: 'button' });
+    setTip(this.button, title);
     this.button.setAttribute('aria-haspopup', 'listbox');
     this.button.setAttribute('aria-label', label);
     const chev = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -63,8 +66,11 @@ class Combo {
     this.items = items.map(it => (typeof it === 'string' ? { label: it } : it));
     this.popup.innerHTML = '';
     this.options = this.items.map((it, i) => {
-      const o = Object.assign(document.createElement('button'), { type: 'button', className: 'option', disabled: !!it.disabled, title: it.title || '' });
+      // aria-disabled rather than disabled, so a locked option still gets the pointer and can show its tip.
+      const o = Object.assign(document.createElement('button'), { type: 'button', className: 'option' });
       o.setAttribute('role', 'option');
+      if (it.disabled) o.setAttribute('aria-disabled', 'true');
+      setTip(o, it.title);
       o.append(it.label);
       if (it.tag) o.append(Object.assign(document.createElement('span'), { className: 'tag', textContent: it.tag }));
       o.addEventListener('click', () => this.#pick(i));
@@ -203,7 +209,11 @@ function openLibrary(lib, label) {
 new Combo(el['analysis-combo'], {
   label: 'Audio note analysis', index: 1,
   title: 'Detailed notes reduces overtones and noise. Fast analysis and Acoustic events are in the desktop app, with Basic Pitch on macOS.',
-  items: [{ label: 'Fast analysis', disabled: true, tag: 'App' }, { label: 'Detailed notes' }, { label: 'Acoustic events', disabled: true, tag: 'App' }],
+  items: [
+    { label: 'Fast analysis', disabled: true, tag: 'App', title: 'Fast analysis shows spectrum energy. It is in the desktop app.' },
+    { label: 'Detailed notes' },
+    { label: 'Acoustic events', disabled: true, tag: 'App', title: 'Acoustic events rebuilds each note and drum hit over time. It is in the desktop app.' },
+  ],
 });
 const colourCombo = new Combo(el['colour-combo'], {
   label: 'Colour by', items: ['Colour by pitch', 'Colour by stereo'],
@@ -364,7 +374,7 @@ function syncAutoVolume() {
   const signed = `${autoGainDb < 0 ? '−' : '+'}${Math.abs(autoGainDb).toFixed(1)} dB`;
   b.hidden = !player || Math.abs(autoGainDb) < 0.05;
   b.textContent = compact ? signed : `Auto volume ${signed}`;
-  b.title = `Auto volume adjusts playback by ${signed}.`;
+  setTip(b, `Auto volume adjusts playback by ${signed}.`);
   b.classList.toggle('on', autoVolume); b.setAttribute('aria-pressed', String(autoVolume));
 }
 el['auto-volume'].addEventListener('click', () => { autoVolume = !autoVolume; applyLevel(); syncAutoVolume(); });
