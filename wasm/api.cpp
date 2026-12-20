@@ -1,4 +1,4 @@
-// The demo's whole C surface: one Detailed analysis and getters for the grid it makes.
+// The demo's whole C surface: an analysis (Detailed by default) and getters for the grid it makes.
 // The same file builds natively (see CMakeLists.txt) so golden grids come from identical code.
 #include "spectrogram.hpp"
 
@@ -21,18 +21,27 @@ struct Result {
 const Result* as(std::uintptr_t h) { return reinterpret_cast<const Result*>(h); }
 } // namespace
 
-// Interleaved stereo s16 in. Returns a handle, or 0 on failure (too short, rate under 8 kHz, or an exception).
-AR_EXPORT std::uintptr_t ar_analyze(const std::int16_t* stereo, std::uint32_t frames, std::uint32_t rate) {
+// Interleaved stereo s16 in, analysed in `mode` (audioroll::StreamAnalysis as a number). Returns a handle, or 0 on
+// failure (too short, rate under 8 kHz, a mode this build leaves out, or an exception).
+AR_EXPORT std::uintptr_t ar_analyze_mode(const std::int16_t* stereo, std::uint32_t frames, std::uint32_t rate,
+                                         std::int32_t mode) {
+    using audioroll::StreamAnalysis;
+    if (mode < std::int32_t(StreamAnalysis::Fast) || mode > std::int32_t(StreamAnalysis::BasicPitch)) return 0;
     try {
         const std::vector<std::int16_t> pcm(stereo, stereo + std::size_t(frames) * 2);
         auto result = std::make_unique<Result>();
-        result->grid = audioroll::analyzeSpectrogram(pcm, rate, nullptr, audioroll::StreamAnalysis::Detailed,
-                                                     std::nullopt, nullptr, audioroll::NoteTracker::Rules);
+        result->grid = audioroll::analyzeSpectrogram(pcm, rate, nullptr, StreamAnalysis(mode), std::nullopt, nullptr,
+                                                     audioroll::NoteTracker::Rules);
         if (result->grid.empty()) return 0;
         return reinterpret_cast<std::uintptr_t>(result.release());
     } catch (const std::exception&) {
         return 0;
     }
+}
+
+// Detailed, the demo's mode.
+AR_EXPORT std::uintptr_t ar_analyze(const std::int16_t* stereo, std::uint32_t frames, std::uint32_t rate) {
+    return ar_analyze_mode(stereo, frames, rate, std::int32_t(audioroll::StreamAnalysis::Detailed));
 }
 
 AR_EXPORT void ar_free(std::uintptr_t h) { delete as(h); }
