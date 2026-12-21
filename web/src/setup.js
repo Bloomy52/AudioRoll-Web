@@ -23,8 +23,14 @@ export const setup = {
   // The analysis module, loaded by the analysis worker: an Emscripten ES module whose default export creates it.
   analysisModule: new URL('../wasm/analysis.js', import.meta.url).href,
 
-  // Makes the roll for an analysed grid; `mode` is the mode's id.
+  // Makes the roll for an analysed grid; `mode` is the mode's id. A roll has the methods of FallingView (falling.js)
+  // and Roll (roll.js): setFall, resize, render(view), hitY, pps and fall, setColorMode and setPercussion, and may have
+  // destroy(), called when it is replaced.
   createRoll: (canvas, grid, mode) => new Roll(canvas, grid),
+
+  // Opens a MIDI file, or null to show that MIDI plays in the desktop app. Called with the File; resolves to
+  // { pcm: Int16Array of interleaved stereo, rate, createRoll(canvas) } and may reject with an Error to show.
+  openMidi: null,
 
   // How much of a file is played and analysed. Infinity for either means the whole file.
   minSeconds: MIN_SECONDS,
