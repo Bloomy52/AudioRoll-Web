@@ -179,7 +179,8 @@ export class Player extends EventTarget {
     this.#starting = null;
     if (this.#listened >= this.limit - 0.05) { this.offset = 0; this.#listened = 0; } // A listen that ran out starts over.
     if (this.#repeat && this.offset >= this.repeatEnd - 0.005) this.offset = this.repeatStart;
-    if (this.offset >= this.duration - 0.05) this.offset = 0;
+    // At the end: from the start again, a new listen with the whole of the limit.
+    if (this.offset >= this.duration - 0.05) { this.offset = 0; this.#listened = 0; }
     this.limited = false;
     const src = this.ctx.createBufferSource();
     src.buffer = this.buffer;
