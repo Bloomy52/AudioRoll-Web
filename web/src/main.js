@@ -212,10 +212,10 @@ function openLibrary(lib, label) {
 }
 
 // ---- main column -----------------------------------------------------------------------------------------------
-// The modes an audio entry offers (all of them before one is open), and the one it opens in: the one picked for it,
-// else one it prefers, else setup.mode, else the first it offers.
-let offered = setup.modes;
-const modesFor = entry => setup.modes.filter(m => !entry || (m.available?.(entry) ?? true));
+// The modes an audio entry offers (before one is open, those offered to every entry), and the one it opens in: the
+// one picked for it, else one it prefers, else setup.mode, else the first it offers.
+const modesFor = entry => setup.modes.filter(m => !m.available || (!!entry && m.available(entry)));
+let offered = modesFor(null);
 function modeFor(entry) {
   const usable = modesFor(entry).filter(m => !m.locked);
   return usable.find(m => m.id === entry.picked) || usable.find(m => m.preferred?.(entry))
