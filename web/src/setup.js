@@ -32,6 +32,13 @@ export const setup = {
   // Whether reaching the end of a clip shows the end card.
   endCard: true,
 
+  // Told how each analysis goes, or null. Called with one object:
+  //   { phase: 'start', name, mode, seconds (of audio), cancel() }  cancel stops it and goes back to choosing a file
+  //   { phase: 'estimate', seconds (projected on this device), clipSeconds }
+  //   { phase: 'done', seconds (taken), clipSeconds } | { phase: 'failed', message } | { phase: 'stopped' }
+  // Every start ends in exactly one of done, failed or stopped (another file or mode, or cancel()).
+  onAnalysis: null,
+
   // The status line's notices, a line each.
   notices: [
     `Web demo: the first ${MIN_SECONDS} seconds of a file (up to ${MAX_SECONDS} on a fast device), in Detailed notes.`,
