@@ -235,12 +235,13 @@ const analysisCombo = new Combo(el['analysis-combo'], {
     selectEntry(current.scene, current.id, { pick: heard });
   },
 });
-// Lists the modes `entry` offers in the picker, showing the one it opens in, and returns that one.
+// Lists the modes `entry` offers in the picker, showing the one it opens in, and returns that one (undefined when it
+// offers none that can be picked).
 function showModes(entry) {
   const mode = modeFor(entry);
   offered = modesFor(entry);
   analysisCombo.setItems(modeItems(offered));
-  analysisCombo.set(offered.indexOf(mode));
+  analysisCombo.set(Math.max(0, offered.indexOf(mode)));
   return mode;
 }
 
@@ -374,6 +375,12 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     return;
   }
   const mode = showModes(entry);
+  if (!mode) {
+    // Every mode the page has is locked or not offered for this file: say so, as for a file only the app plays.
+    setStatus(`${entry.name} has no analysis to open in here.`);
+    setPhase('locked', 'None of the analyses on this page can open this file.');
+    return;
+  }
   if (mode.draw) drawn = mode;
   el['busy-text'].textContent = `Loading ${entry.name}…`;
   setPhase('loading');
