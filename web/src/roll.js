@@ -6,6 +6,9 @@ import { FallingView, BLACK_KEY_SHARE, C, isBlack, clamp, mix, hsl } from './fal
 
 const SHOWN_FLOOR = 0.5, SHOWN_EDGE = 0.04, ONSET_ROWS = 4, PERCUSSION_RANGE_LEVEL = 96;
 const REPLICATE = 3; // Texture columns per key, so each key samples one flat colour.
+// The texture is kept in slices of this many rows (10 ms each). One canvas for a whole song would be taller than a GPU
+// texture may be (Safari then draws it on the CPU, at a few frames a second, or not at all).
+const SLICE = 4096;
 
 const PITCH = Array.from({ length: 12 }, (_, i) => hsl((330 + i * 30) % 360, 0.85, 0.62));
 const pitchColor = key => PITCH[key % 12];
@@ -60,13 +63,13 @@ export class Roll extends FallingView {
     return g.percussion[row * g.bands + band] >= PERCUSSION_RANGE_LEVEL || (key >= g.firstKey && key <= g.lastKey);
   }
 
+  // The texture as slices: texture row y (0 at the top, the stream's end) is row y % SLICE of slice y / SLICE.
   #texture(mode) {
     const cacheKey = mode + (this.showPercussion ? '+p' : '');
     if (this.textures[cacheKey]) return this.textures[cacheKey];
     const g = this.g, keys = g.keys, W = keys * REPLICATE;
-    const canvas = document.createElement('canvas');
-    canvas.width = W; canvas.height = g.rows;
-    const image = new ImageData(W, g.rows), px = image.data, cell = [0, 0, 0, 0];
+    const images = Array.from({ length: Math.ceil(g.rows / SLICE) }, (_, i) => new ImageData(W, Math.min(SLICE, g.rows - i * SLICE)));
+    const cell = [0, 0, 0, 0];
     const R = new Float32Array(keys), G = new Float32Array(keys), B = new Float32Array(keys), A = new Float32Array(keys);
     for (let row = 0; row < g.rows; row++) {
       for (let c = 0; c < keys; c++) {
@@ -86,15 +89,41 @@ export class Roll extends FallingView {
       }
       for (let c = 0; c < keys; c++) {
         // Rows are stored bottom-up, later time higher, as they appear on screen.
-        const a = A[c], o = ((g.rows - 1 - row) * W + c * REPLICATE) * 4;
+        const y = g.rows - 1 - row, px = images[Math.floor(y / SLICE)].data;
+        const a = A[c], o = ((y % SLICE) * W + c * REPLICATE) * 4;
         for (let r = 0; r < REPLICATE; r++) {
           px[o + r * 4] = a ? (R[c] / a) * 255 : 0; px[o + r * 4 + 1] = a ? (G[c] / a) * 255 : 0;
           px[o + r * 4 + 2] = a ? (B[c] / a) * 255 : 0; px[o + r * 4 + 3] = a * 255;
         }
       }
     }
-    canvas.getContext('2d').putImageData(image, 0, 0);
-    return (this.textures[cacheKey] = canvas);
+    const slices = images.map(image => {
+      const canvas = document.createElement('canvas');
+      canvas.width = W; canvas.height = image.height;
+      canvas.getContext('2d').putImageData(image, 0, 0);
+      return canvas;
+    });
+    return (this.textures[cacheKey] = { slices, W, rows: g.rows });
+  }
+
+  // Texture rows top..bottom (top < bottom) as one image: the slice that holds them, or else a copy of them, whole
+  // pixels unscaled, into a working canvas. Returns the image and the texture row its first row is.
+  #rows(tex, top, bottom) {
+    const first = Math.floor(top / SLICE);
+    if (bottom <= (first + 1) * SLICE) return { image: tex.slices[first], base: first * SLICE };
+    const key = `${top}:${bottom}`;
+    if (this.window?.tex !== tex || this.window.key !== key) {
+      const canvas = (this.window?.canvas) || document.createElement('canvas');
+      canvas.width = tex.W; canvas.height = bottom - top; // Also clears it.
+      const x = canvas.getContext('2d');
+      x.imageSmoothingEnabled = false;
+      for (let i = first; i * SLICE < bottom; i++) {
+        const a = Math.max(top, i * SLICE), b = Math.min(bottom, (i + 1) * SLICE);
+        x.drawImage(tex.slices[i], 0, a - i * SLICE, tex.W, b - a, 0, a - top, tex.W, b - a);
+      }
+      this.window = { canvas, tex, key };
+    }
+    return { image: this.window.canvas, base: top };
   }
 
   setColorMode(mode) { this.colorMode = mode; }
@@ -152,6 +181,8 @@ export class Roll extends FallingView {
     if (s1 > s0) {
       const yBottom = hit - ((s0 - 0.5) * g.hop - view) * pps, yTop = hit - ((s1 - 0.5) * g.hop - view) * pps;
       const trim = this.whiteW * BLACK_KEY_SHARE / 2;
+      // The rows drawn and two more on each side, so smoothing reads the same neighbours as from one whole texture.
+      const { image, base } = this.#rows(tex, Math.max(0, Math.floor(g.rows - s1) - 2), Math.min(g.rows, Math.ceil(g.rows - s0) + 2));
       x.imageSmoothingEnabled = true;
       x.imageSmoothingQuality = 'low';
       for (let k = Math.max(this.first, g.keyBase); k <= Math.min(this.last, g.keyBase + g.keys - 1); k++) {
@@ -159,7 +190,7 @@ export class Roll extends FallingView {
         let left = r.x, right = r.x + r.w;
         if (!isBlack(k)) { if (k > this.first && isBlack(k - 1)) left += trim; if (k < this.last && isBlack(k + 1)) right -= trim; }
         left += 0.75; right -= 0.75;
-        x.drawImage(tex, (k - g.keyBase) * REPLICATE + 1, g.rows - s1, 1, s1 - s0, left, yTop, right - left, yBottom - yTop);
+        x.drawImage(image, (k - g.keyBase) * REPLICATE + 1, g.rows - s1 - base, 1, s1 - s0, left, yTop, right - left, yBottom - yTop);
       }
     }
     this.drawFade(x);
