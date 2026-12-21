@@ -276,6 +276,9 @@ function setPhase(next, message = '') {
   el.facts.hidden = !el.facts.textContent;
 
   el.toolbar.hidden = !stream; el.hint.hidden = !stream;
+  // A MIDI file is drawn from its notes, so the controls for listening to audio do not apply (as in the app).
+  const midi = entry?.kind === 'midi';
+  for (const id of ['analysis-combo', 'percussion', 'colour-combo']) el[id].hidden = midi;
   el.player.hidden = !stream;
   el.analysing.hidden = next !== 'analysing';
   el.endcard.hidden = next !== 'ended';
@@ -312,7 +315,7 @@ function reset() {
   token++;
   if (job) { job.cancel(); job = null; report({ phase: 'stopped' }); }
   cancelAnimationFrame(raf); raf = 0;
-  player?.destroy(); player = null; roll = null; peaks = null; autoGainDb = 0; clipGain = 1;
+  player?.destroy(); player = null; roll?.destroy?.(); roll = null; peaks = null; autoGainDb = 0; clipGain = 1;
   el['track-pick'].hidden = true; el['pair-pick'].hidden = true;
 }
 
@@ -330,6 +333,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
   current = { scene, id };
   renderList();
   const entry = entryOf(current);
+  if (entry.kind === 'midi' && setup.openMidi) return openMidi(entry, mine);
   if (entry.kind === 'midi') {
     // A demo limit, not a failure: shown in the app's own empty state with marigold, never coral.
     setStatus(`${entry.name} is a MIDI file. MIDI plays in the desktop app.`);
@@ -385,6 +389,30 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       return;
     }
     fail(entry, message);
+  }
+}
+
+// A MIDI file through setup.openMidi: it plays the sound that returns and draws with the roll it makes.
+async function openMidi(entry, mine) {
+  el['busy-text'].textContent = `Loading ${entry.name}…`;
+  setPhase('loading');
+  try {
+    const sound = await setup.openMidi(entry.file);
+    if (mine !== token) { sound.destroy?.(); return; }
+    facts = { rate: sound.rate, channels: 2 };
+    tracks = []; heard = FIRST;
+    renderPickers();
+    // The page's length limit applies as for audio: past it the sound fades out to the end card.
+    const seconds = sound.pcm.length / 2 / sound.rate;
+    startPlayer(sound.pcm, sound.rate, Math.min(seconds, setup.maxSeconds), seconds);
+    roll = sound.createRoll(el.roll);
+    roll.setFall(DEFAULT_FALL);
+    dirty = true;
+    setPhase('ready');
+  } catch (e) {
+    if (mine !== token) return;
+    console.error(e);
+    fail(entry, e?.message || String(e));
   }
 }
 
