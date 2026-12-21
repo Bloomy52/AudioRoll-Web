@@ -11,7 +11,8 @@ export const setup = {
   // underscore); a `locked` mode is listed with its tag and tip but cannot be picked. A mode may also have:
   //   available(entry)  whether an audio entry offers it (default: every entry does)
   //   preferred(entry)  whether an entry opens in it rather than in setup.mode, unless that entry was given another
-  //   draw(entry, { pcm, rate })  in place of `entry`: draws without an analysis. Resolves to { createRoll(canvas) },
+  //   draw(entry, { pcm, rate, loop })  in place of `entry`: draws without an analysis (`loop` is the sound's loop,
+  //                     { start, end } in seconds, or null). Resolves to { createRoll(canvas) },
   //                     a roll that may leave out setColorMode and setPercussion; may reject with an Error to show.
   // Picking a mode with an `entry` makes it setup.mode; picking any mode is remembered for the open entry.
   modes: [
@@ -43,7 +44,8 @@ export const setup = {
 
   // Makes the roll for an analysed grid; `mode` is the mode's id. A roll has the methods of FallingView (falling.js)
   // and Roll (roll.js): setFall, resize, render(view), hitY, pps and fall, setColorMode and setPercussion, and may have
-  // destroy(), called when it is replaced.
+  // destroy(), called when it is replaced, and setLoop(loop) and setRepeat(span) (FallingView's), told the sound's loop
+  // and what Repeat plays again, { start, end } in seconds or null.
   createRoll: (canvas, grid, mode) => new Roll(canvas, grid),
 
   // Opens a MIDI file, or null to show that MIDI plays in the desktop app. Called with the File; resolves to

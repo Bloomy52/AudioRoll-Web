@@ -3,6 +3,8 @@
 // As in the app (src/ffmpeg_audio.cpp, gui/jobs.cpp): `track` is the n-th audio stream, as ffmpeg's 0:a:n, and the
 // first by default; its channels are never mixed down. `pair` picks two of them (channels 2p and 2p + 1, or 2p alone,
 // doubled, when it is the last of an odd count), played as they are. Every audio stream is described, for the picker.
+// The file's loop is found as the app finds it (src/ffmpeg_audio.cpp): a WAV or AIFF loop chunk (loops.cpp), else
+// LOOPSTART with LOOPEND or LOOPLENGTH tags.
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
 #include <libavutil/channel_layout.h>
@@ -10,6 +12,7 @@
 #include <libavutil/mem.h>
 #include <libavutil/opt.h>
 #include <libswresample/swresample.h>
+#include <ctype.h>
 #include <emscripten.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -23,12 +26,62 @@ typedef struct { uint32_t channels; const char* codec; char* language; char* tit
 typedef struct {
   int16_t* pcm; uint32_t frames; uint32_t rate; uint32_t channels; int error;
   uint32_t track_count; Track tracks[ARD_MAX_TRACKS];
+  uint32_t loop_start, loop_end; // Frames of the decoded audio, end exclusive; equal when it has no loop.
 } Decoded;
 enum { ARD_OK = 0, ARD_OPEN = 1, ARD_NO_AUDIO = 2, ARD_DECODE = 3, ARD_MEMORY = 4 };
 
 static char* copy_tag(AVDictionary* meta, const char* key) {
   const AVDictionaryEntry* e = av_dict_get(meta, key, NULL, 0);
   return e && e->value[0] ? strdup(e->value) : NULL;
+}
+
+int ard_chunk_loop(const char* path, uint32_t* start, uint64_t* end); // loops.cpp
+
+// A tag's whole value as a count of frames, as the app reads one (whitespace around digits only).
+static int tag_frames(AVDictionary* const* metas, const char* const* keys, uint64_t* out) {
+  for (int m = 1; m >= 0; m--) { // The stream's tags win over the file's.
+    for (const char* const* key = keys; *key; key++) {
+      const AVDictionaryEntry* e = metas[m] ? av_dict_get(metas[m], *key, NULL, 0) : NULL; // Any case, as the app.
+      if (!e) continue;
+      const char* p = e->value;
+      while (isspace((unsigned char)*p)) p++;
+      if (!isdigit((unsigned char)*p)) continue;
+      char* rest;
+      const unsigned long long value = strtoull(p, &rest, 10);
+      while (isspace((unsigned char)*rest)) rest++;
+      if (*rest) continue;
+      *out = value;
+      return 1;
+    }
+  }
+  return 0;
+}
+
+// The loop in the decoded audio. Read at the file's rate `source_rate` and moved to the decoded rate. As the app
+// (fitLoop in src/audio.hpp), an end past the audio is clamped to it, and a start with no end or length loops to the
+// end; but when only the first part of the file was decoded (`whole` is 0), a loop must end inside that part, since a
+// loop running past it cannot be heard here.
+static void find_loop(Decoded* d, const char* path, AVFormatContext* fmt, int index, int source_rate, int whole) {
+  uint32_t chunk_start = 0; uint64_t start = 0, end = 0;
+  int found = ard_chunk_loop(path, &chunk_start, &end);
+  start = chunk_start;
+  if (!found) {
+    static const char* const starts[] = { "loopstart", "loop_start", NULL };
+    static const char* const ends[] = { "loopend", "loop_end", NULL };
+    static const char* const lengths[] = { "looplength", "loop_length", NULL };
+    AVDictionary* metas[2] = { fmt->metadata, fmt->streams[index]->metadata };
+    if (!tag_frames(metas, starts, &start)) return;
+    uint64_t length;
+    if (tag_frames(metas, ends, &end)) found = 1;
+    else if (tag_frames(metas, lengths, &length)) { end = start + length; found = 1; }
+    else if (!whole) return; // To the end of the file, which was not decoded.
+    else end = UINT64_MAX;
+  }
+  const double scale = source_rate > 0 ? (double)d->rate / source_rate : 1;
+  double from = (double)start * scale, to = end == UINT64_MAX ? d->frames : (double)end * scale;
+  if (to > d->frames) { if (!whole) return; to = d->frames; }
+  const uint32_t s = (uint32_t)(from + 0.5), e = (uint32_t)(to + 0.5);
+  if (s < e) { d->loop_start = s; d->loop_end = e; }
 }
 
 // `src` holds `width` channels a frame; `left` and `right` are the two that are kept.
@@ -120,6 +173,7 @@ EMSCRIPTEN_KEEPALIVE Decoded* ard_decode(const char* path, double max_seconds, i
     convert(d, &cap, swr, NULL, width, left, right, limit);
   }
   if (!d->frames) d->error = ARD_DECODE;
+  else find_loop(d, path, fmt, index, ctx->sample_rate, d->frames < limit);
 done:
   av_frame_free(&frame); av_packet_free(&pkt);
   swr_free(&swr); avcodec_free_context(&ctx); avformat_close_input(&fmt);
@@ -131,6 +185,9 @@ EMSCRIPTEN_KEEPALIVE uint32_t ard_frames(const Decoded* d) { return d->frames; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_rate(const Decoded* d) { return d->rate; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_channels(const Decoded* d) { return d->channels; }
 EMSCRIPTEN_KEEPALIVE int ard_error(const Decoded* d) { return d->error; }
+// The loop's frames, end exclusive; both 0 when there is none.
+EMSCRIPTEN_KEEPALIVE uint32_t ard_loop_start(const Decoded* d) { return d->loop_start; }
+EMSCRIPTEN_KEEPALIVE uint32_t ard_loop_end(const Decoded* d) { return d->loop_end; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_track_count(const Decoded* d) { return d->track_count; }
 EMSCRIPTEN_KEEPALIVE uint32_t ard_track_channels(const Decoded* d, uint32_t i) { return i < d->track_count ? d->tracks[i].channels : 0; }
 EMSCRIPTEN_KEEPALIVE const char* ard_track_codec(const Decoded* d, uint32_t i) { return i < d->track_count ? d->tracks[i].codec : NULL; }

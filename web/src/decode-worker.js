@@ -1,5 +1,6 @@
 // Decode worker. One file, audio track and channel pair in; interleaved stereo s16 and the file's audio tracks out. The WORKERFS mount reads the picked File in place, so a big
 // file is never copied into memory. The worker is terminated afterwards, which frees the whole decoder heap.
+// Also out: the file's loop, { start, end } in frames of the decoded audio (end exclusive), or null.
 import createDecoder from '../wasm/decoder.js';
 
 const ERRORS = {
@@ -28,8 +29,10 @@ self.onmessage = async ({ data: { file, maxSeconds, track, pair } }) => {
     if (error || !frames) { M._ard_free(d); self.postMessage({ error: ERRORS[error] || ERRORS[3], tracks }); return; }
     const at = M._ard_pcm(d) >> 1;
     const pcm = M.HEAP16.slice(at, at + frames * 2);
+    const loopStart = M._ard_loop_start(d), loopEnd = M._ard_loop_end(d);
+    const loop = loopEnd > loopStart ? { start: loopStart, end: loopEnd } : null;
     M._ard_free(d);
-    self.postMessage({ pcm, rate, channels, tracks }, [pcm.buffer]);
+    self.postMessage({ pcm, rate, channels, tracks, loop }, [pcm.buffer]);
   } catch (e) {
     self.postMessage({ error: `That file couldn't be decoded (${e?.message || e}).` });
   }

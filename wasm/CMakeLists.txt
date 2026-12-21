@@ -35,8 +35,9 @@ if(EMSCRIPTEN)
   # (instance and heap) before the analysis starts.
   set(FF ${CMAKE_CURRENT_SOURCE_DIR}/../build/ffmpeg-install)
   if(EXISTS ${FF}/lib/libavformat.a)
-    add_executable(decoder decoder.c)
-    target_include_directories(decoder PRIVATE ${FF}/include)
+    # With the app's WAV and AIFF loop readers (loops.cpp).
+    add_executable(decoder decoder.c loops.cpp ${CORE}/wav.cpp)
+    target_include_directories(decoder PRIVATE ${FF}/include ${CORE})
     target_compile_options(decoder PRIVATE -O3 -flto -fwasm-exceptions)
     target_link_directories(decoder PRIVATE ${FF}/lib)
     target_link_libraries(decoder PRIVATE avformat avcodec swresample avutil workerfs.js)

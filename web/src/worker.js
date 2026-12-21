@@ -1,5 +1,5 @@
 // Analysis worker. Owns the WASM module; nothing else touches it.
-// In:  {type:'analyze', pcm:Int16Array (interleaved stereo), rate, module:URL, entry:export name, input:Uint8Array|null, opts:{minSeconds,maxSeconds,targetSeconds,probeSeconds,safety}}
+// In:  {type:'analyze', pcm:Int16Array (interleaved stereo), rate, module:URL, entry:export name, input:Uint8Array|null, loop:{start,end}|null (frames), opts:{minSeconds,maxSeconds,targetSeconds,probeSeconds,safety}}
 // Out: {type:'estimate', seconds, clipSeconds} then {type:'done', grid, clipSeconds, measured} | {type:'error', message}
 // The module comes from the page (an Emscripten ES module), loaded once per worker.
 let modulePromise;
@@ -43,7 +43,10 @@ self.onmessage = async ({ data }) => {
     const M = await load(data.module);
     const analyse = M[`_${data.entry}`];
     if (typeof analyse !== 'function') throw new Error(`The analysis module has no ${data.entry}.`);
-    const { pcm, rate, opts, input } = data;
+    const { pcm, rate, opts, input, loop } = data;
+    // The sound's loop, for a module that takes one: kept only for a run whose audio it fits in. The timing run has
+    // none, so it is timed as before.
+    const setLoop = frames => M._ar_set_loop?.(loop && loop.end <= frames ? loop.start : 0, loop && loop.end <= frames ? loop.end : 0);
     const total = Math.floor(pcm.length / 2);
     const available = total / rate;
     let clipSeconds = Math.min(available, opts.minSeconds);
@@ -52,6 +55,7 @@ self.onmessage = async ({ data }) => {
     // Time a short stretch to learn this device's speed: it picks the clip length and paces the progress bar.
     const probeFrames = Math.min(total, Math.round(opts.probeSeconds * rate));
     if (available > 6 && probeFrames > rate) {
+      setLoop(0);
       const p = run(M, analyse, pcm, probeFrames, rate, input);
       if (p.h) M._ar_free(p.h);
       perSecondMs = (p.ms / (probeFrames / rate)) * opts.safety;
@@ -64,6 +68,7 @@ self.onmessage = async ({ data }) => {
 
     const frames = Math.floor(clipSeconds * rate);
     const t0 = performance.now();
+    setLoop(frames);
     const { h } = run(M, analyse, pcm, frames, rate, input);
     if (!h) throw new Error('The analysis could not read that audio.');
     const grid = takeGrid(M, h);

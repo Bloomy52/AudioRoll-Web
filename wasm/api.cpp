@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <exception>
 #include <memory>
+#include <optional>
 #include <vector>
 
 #ifdef __EMSCRIPTEN__
@@ -19,7 +20,18 @@ struct Result {
     audioroll::Spectrogram grid;
 };
 const Result* as(std::uintptr_t h) { return reinterpret_cast<const Result*>(h); }
+std::optional<audioroll::SampleLoop> nextLoop; // ar_set_loop's, for the analyses that follow.
 } // namespace
+
+// The sound's loop for the analyses that follow, in frames, end exclusive (as the app's SampleLoop); start >= end
+// clears it. The core uses a loop that runs to the end of the audio it is given: rows near the end hear the loop
+// start after it, as playback does when it repeats. Any other loop leaves the analysis as it was.
+AR_EXPORT void ar_set_loop(std::uint32_t start, std::uint32_t end) {
+    nextLoop = start < end ? std::optional(audioroll::SampleLoop{start, end}) : std::nullopt;
+}
+// The loop set with ar_set_loop, for other entries built on this API; both 0 when there is none.
+AR_EXPORT std::uint32_t ar_loop_start() { return nextLoop ? nextLoop->start : 0; }
+AR_EXPORT std::uint32_t ar_loop_end() { return nextLoop ? nextLoop->end : 0; }
 
 // Interleaved stereo s16 in, analysed in `mode` (audioroll::StreamAnalysis as a number). Returns a handle, or 0 on
 // failure (too short, rate under 8 kHz, a mode this build leaves out, or an exception).
@@ -30,7 +42,7 @@ AR_EXPORT std::uintptr_t ar_analyze_mode(const std::int16_t* stereo, std::uint32
     try {
         const std::vector<std::int16_t> pcm(stereo, stereo + std::size_t(frames) * 2);
         auto result = std::make_unique<Result>();
-        result->grid = audioroll::analyzeSpectrogram(pcm, rate, nullptr, StreamAnalysis(mode), std::nullopt, nullptr,
+        result->grid = audioroll::analyzeSpectrogram(pcm, rate, nullptr, StreamAnalysis(mode), nextLoop, nullptr,
                                                      audioroll::NoteTracker::Rules);
         if (result->grid.empty()) return 0;
         return reinterpret_cast<std::uintptr_t>(result.release());
