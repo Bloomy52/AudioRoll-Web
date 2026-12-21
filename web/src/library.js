@@ -1,6 +1,7 @@
 // The library, as the app builds it (gui/library.cpp): one file is a library of one; a folder is scanned for audio and
 // MIDI files, grouped into a scene per folder, each sorted by file name, with paired MIDI sidecars left out. Video files are
-// audio entries: only their sound is used. The demo notes an entry's MIDI sidecar and .roll hints but does not use them.
+// audio entries: only their sound is used. An audio entry keeps its MIDI sidecar and .roll hints, found as the app finds
+// them (gui/jobs.cpp): `song.ext.mid` before `song.mid`, `song.ext.roll` before `song.roll`.
 const AUDIO = new Set(['wav', 'mp3', 'flac', 'ogg', 'opus', 'm4a', 'aac', 'aiff', 'aif', 'wma', 'wv', 'mka', 'caf', 'ac3', 'dts',
   'mp4', 'm4v', 'mov', 'mkv', 'avi', 'ts', 'mts', 'm2ts', 'mpg', 'mpeg', 'wmv', 'flv', 'ogv', '3gp', '3g2']);
 const MIDI = new Set(['mid', 'midi']);
@@ -27,11 +28,13 @@ export function fromFolder(items) {
   const visible = items.filter(({ path }) => !path.split('/').some(part => part.startsWith('.')));
   const key = path => `${dirOf(path)}/${stem(baseOf(path))}`;
   const audio = visible.filter(({ path }) => AUDIO.has(ext(path)));
-  const audioStems = new Set(audio.map(({ path }) => key(path)));
+  // A sidecar's key is its path without its own extension: `song.mp3.mid` and `song.mid` both name `song.mp3`.
+  const byKey = test => new Map(visible.filter(({ path }) => test(path)).map(it => [key(it.path), it]));
+  const midiByKey = byKey(path => MIDI.has(ext(path))), hintsByKey = byKey(isHints);
+  const sidecarOf = (found, path) => found.get(`${dirOf(path)}/${baseOf(path)}`) || found.get(key(path));
   // A MIDI file beside an audio file of the same name belongs to that audio.
-  const midi = visible.filter(({ path }) => MIDI.has(ext(path)) && !audioStems.has(key(path)));
-  const sidecars = new Map(visible.filter(({ path }) => MIDI.has(ext(path)) && audioStems.has(key(path))).map(({ path }) => [key(path), baseOf(path)]));
-  const hints = new Set(visible.filter(({ path }) => isHints(path)).map(({ path }) => key(path)));
+  const paired = new Set(audio.map(({ path }) => sidecarOf(midiByKey, path)).filter(Boolean));
+  const midi = visible.filter(it => MIDI.has(ext(it.path)) && !paired.has(it));
   const byFolder = new Map();
   for (const item of [...audio, ...midi]) {
     const dir = dirOf(item.path);
@@ -43,7 +46,11 @@ export function fromFolder(items) {
     const list = byFolder.get(dir).sort((a, b) => (baseOf(a.path) < baseOf(b.path) ? -1 : 1));
     const entries = list.map((it, i) => {
       const e = entry(i, it.file, baseOf(it.path));
-      if (e.kind === 'audio') { e.sidecar = sidecars.get(key(it.path)) || ''; e.hints = hints.has(key(it.path)); }
+      if (e.kind === 'audio') {
+        const sidecar = sidecarOf(midiByKey, it.path), hints = sidecarOf(hintsByKey, it.path);
+        e.sidecar = sidecar ? baseOf(sidecar.path) : ''; e.sidecarFile = sidecar?.file || null;
+        e.hints = !!hints; e.hintsFile = hints?.file || null;
+      }
       return e;
     });
     return { name: dir === rootName ? rootName : dir.slice(rootName.length + 1), entries };

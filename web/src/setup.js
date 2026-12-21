@@ -8,7 +8,12 @@ export const setup = {
   appName: 'AudioRoll web demo',
 
   // The analysis picker, in order. `entry` names the analysis module's export that runs the mode (without the leading
-  // underscore); a `locked` mode is listed with its tag and tip but cannot be picked.
+  // underscore); a `locked` mode is listed with its tag and tip but cannot be picked. A mode may also have:
+  //   available(entry)  whether an audio entry offers it (default: every entry does)
+  //   preferred(entry)  whether an entry opens in it rather than in setup.mode, unless that entry was given another
+  //   draw(entry, { pcm, rate })  in place of `entry`: draws without an analysis. Resolves to { createRoll(canvas) },
+  //                     a roll that may leave out setColorMode and setPercussion; may reject with an Error to show.
+  // Picking a mode with an `entry` makes it setup.mode; picking any mode is remembered for the open entry.
   modes: [
     { id: 'fast', label: 'Fast analysis', locked: true, tag: 'App', title: 'Fast analysis shows spectrum energy. It is in the desktop app.' },
     { id: 'detailed', label: 'Detailed notes', entry: 'ar_analyze' },
@@ -22,6 +27,19 @@ export const setup = {
 
   // The analysis module, loaded by the analysis worker: an Emscripten ES module whose default export creates it.
   analysisModule: new URL('../wasm/analysis.js', import.meta.url).href,
+
+  // Extra input for a mode's analysis, or null. Called with (entry, mode) before each analysis; resolves to a
+  // Uint8Array, which the export is given after its own arguments as (pointer, length), or to null for none.
+  analysisInput: null,
+
+  // The facts line's notes about an audio entry's MIDI sidecar and .roll hints (see library.js), a phrase each.
+  entryNotes: entry => [
+    ...(entry.sidecar ? [`MIDI sidecar ${entry.sidecar} plays in the app`] : []),
+    ...(entry.hints ? ['.roll hints apply in the app'] : []),
+  ],
+
+  // Told which entry is open, or null. Called as each entry starts to open, and with null when none is.
+  onEntry: null,
 
   // Makes the roll for an analysed grid; `mode` is the mode's id. A roll has the methods of FallingView (falling.js)
   // and Roll (roll.js): setFall, resize, render(view), hitY, pps and fall, setColorMode and setPercussion, and may have

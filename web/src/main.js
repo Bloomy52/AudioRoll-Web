@@ -1,5 +1,5 @@
 import { RELEASES_URL, REPO_URL, APP_URL } from './config.js';
-import { setup, modeById } from './setup.js';
+import { setup } from './setup.js';
 import { CORE_VERSION, CORE_COMMIT } from '../wasm/build.js';
 import { decode, DecodeError, trackLabel, channelPairs } from './decode.js';
 import { analyze } from './analyze.js';
@@ -107,6 +107,7 @@ class Combo {
 // ---- state -----------------------------------------------------------------------------------------------------
 let library = null, sceneFilter = -1, kindFilter = '', textFilter = '';
 let current = null;            // { scene, id }
+let drawn = null;              // The open entry's mode when it draws without an analysis (setup.js), else null.
 let phase = 'idle';            // idle | loading | analysing | ready | ended | error | locked (a file only the app plays)
 let player = null, roll = null, job = null, token = 0, raf = 0;
 let view = 0, lastFrame = 0, dirty = true, truncated = false, clipSeconds = setup.minSeconds;
@@ -199,6 +200,7 @@ function openLibrary(lib, label) {
   if (!lib || lib.empty) { setStatus(`Could not open ${label}: no supported audio or MIDI files were found in this folder`, true); return; }
   reset();
   library = lib; sceneFilter = -1; kindFilter = ''; textFilter = ''; el.search.value = ''; current = null;
+  try { setup.onEntry?.(null); } catch (e) { console.error(e); }
   const all = lib.scenes.flatMap(s => s.entries), audio = all.filter(e => e.kind === 'audio').length;
   let summary = `Opened ${lib.name}: ${audio} audio, ${all.length - audio} MIDI`;
   if (lib.folder) summary += ` in ${lib.scenes.length === 1 ? '1 folder' : `${lib.scenes.length} folders`}`;
@@ -210,13 +212,42 @@ function openLibrary(lib, label) {
 }
 
 // ---- main column -----------------------------------------------------------------------------------------------
-new Combo(el['analysis-combo'], {
-  label: 'Audio note analysis', index: Math.max(0, setup.modes.findIndex(m => m.id === setup.mode)),
+// The modes an audio entry offers (all of them before one is open), and the one it opens in: the one picked for it,
+// else one it prefers, else setup.mode, else the first it offers.
+let offered = setup.modes;
+const modesFor = entry => setup.modes.filter(m => !entry || (m.available?.(entry) ?? true));
+function modeFor(entry) {
+  const usable = modesFor(entry).filter(m => !m.locked);
+  return usable.find(m => m.id === entry.picked) || usable.find(m => m.preferred?.(entry))
+    || usable.find(m => m.id === setup.mode) || usable[0];
+}
+const modeItems = modes => modes.map(({ label, locked, tag, title }) => ({ label, disabled: !!locked, tag, title }));
+const analysisCombo = new Combo(el['analysis-combo'], {
+  label: 'Audio note analysis', index: Math.max(0, offered.findIndex(m => m.id === setup.mode)),
   title: setup.modeTitle,
-  items: setup.modes.map(({ label, locked, tag, title }) => ({ label, disabled: !!locked, tag, title })),
+  items: modeItems(offered),
   // A new mode analyses the open sound again, keeping its track and channel pair.
-  onPick: i => { setup.mode = setup.modes[i].id; if (current && entryOf(current)?.kind !== 'midi') selectEntry(current.scene, current.id, { pick: heard }); },
+  onPick: i => {
+    const mode = offered[i], entry = current && entryOf(current);
+    if (mode.entry) setup.mode = mode.id;
+    if (entry?.kind !== 'audio') return;
+    entry.picked = mode.id;
+    selectEntry(current.scene, current.id, { pick: heard });
+  },
 });
+// Lists the modes `entry` offers in the picker, showing the one it opens in, and returns that one.
+function showModes(entry) {
+  const mode = modeFor(entry);
+  offered = modesFor(entry);
+  analysisCombo.setItems(modeItems(offered));
+  analysisCombo.set(offered.indexOf(mode));
+  return mode;
+}
+
+// Opens the open entry again, keeping its track and channel pair: for when something it opens with has changed.
+export function reopen() {
+  if (current) selectEntry(current.scene, current.id, { pick: heard });
+}
 const colourCombo = new Combo(el['colour-combo'], {
   label: 'Colour by', items: ['Colour by pitch', 'Colour by stereo'],
   onPick: i => { if (roll) { roll.setColorMode(i ? 'stereo' : 'pitch'); dirty = true; } },
@@ -255,8 +286,7 @@ function describe() {
     if (truncated) parts.push(`first ${Math.round(clipSeconds)} s of the file`);
   }
   // Sidecars the app would use; the demo says they were found rather than dropping them silently.
-  if (entry.sidecar) parts.push(`MIDI sidecar ${entry.sidecar} plays in the app`);
-  if (entry.hints) parts.push('.roll hints apply in the app');
+  if (entry.kind === 'audio') parts.push(...setup.entryNotes(entry));
   return parts.join(', ');
 }
 
@@ -279,6 +309,8 @@ function setPhase(next, message = '') {
   // A MIDI file is drawn from its notes, so the controls for listening to audio do not apply (as in the app).
   const midi = entry?.kind === 'midi';
   for (const id of ['analysis-combo', 'percussion', 'colour-combo']) el[id].hidden = midi;
+  // A mode that draws without an analysis has no percussion or stereo to show.
+  for (const id of ['percussion', 'colour-combo']) if (drawn) el[id].hidden = true;
   el.player.hidden = !stream;
   el.analysing.hidden = next !== 'analysing';
   el.endcard.hidden = next !== 'ended';
@@ -315,7 +347,7 @@ function reset() {
   token++;
   if (job) { job.cancel(); job = null; report({ phase: 'stopped' }); }
   cancelAnimationFrame(raf); raf = 0;
-  player?.destroy(); player = null; roll?.destroy?.(); roll = null; peaks = null; autoGainDb = 0; clipGain = 1;
+  player?.destroy(); player = null; roll?.destroy?.(); roll = null; peaks = null; autoGainDb = 0; clipGain = 1; drawn = null;
   el['track-pick'].hidden = true; el['pair-pick'].hidden = true;
 }
 
@@ -333,6 +365,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
   current = { scene, id };
   renderList();
   const entry = entryOf(current);
+  try { setup.onEntry?.(entry); } catch (e) { console.error(e); }
   if (entry.kind === 'midi' && setup.openMidi) return openMidi(entry, mine);
   if (entry.kind === 'midi') {
     // A demo limit, not a failure: shown in the app's own empty state with marigold, never coral.
@@ -340,6 +373,8 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     setPhase('locked', 'MIDI files play in the desktop app as a falling piano roll. The web demo listens to audio and video files.');
     return;
   }
+  const mode = showModes(entry);
+  if (mode.draw) drawn = mode;
   el['busy-text'].textContent = `Loading ${entry.name}…`;
   setPhase('loading');
   try {
@@ -354,6 +389,9 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       ok = `${what} be decoded in the web demo, so this is ${trackLabel(pick.track, found[pick.track])}.`;
     }
     renderPickers();
+    if (mode.draw) return await drawWith(mode, entry, mine, { pcm, rate, decoded, ok, error });
+    const input = await setup.analysisInput?.(entry, mode) ?? null;
+    if (mine !== token) return;
     el['analysing-text'].textContent = 'Finding notes…';
     el['analysing-note'].textContent = '';
     job = analyze(pcm, rate, (seconds, clip) => {
@@ -363,15 +401,15 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       startPlayer(pcm, rate, clip, decoded, ok, error);
       el['analysing-note'].textContent = seconds >= 3 ? `About ${Math.round(seconds)} seconds on this device` : '';
       report({ phase: 'estimate', seconds, clipSeconds: clip });
-    }, modeById(setup.mode));
-    report({ phase: 'start', name: entry.name, mode: setup.mode, seconds: decoded, cancel: () => stopAnalysis(mine, entry) });
+    }, mode, input);
+    report({ phase: 'start', name: entry.name, mode: mode.id, seconds: decoded, cancel: () => stopAnalysis(mine, entry) });
     const result = await job.promise;
     if (mine !== token) return;
     job = null;
     report({ phase: 'done', seconds: result.measured / 1000, clipSeconds: result.clipSeconds });
     if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded, ok, error);
     console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${result.clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
-    roll = setup.createRoll(el.roll, result.grid, setup.mode);
+    roll = setup.createRoll(el.roll, result.grid, mode.id);
     roll.setFall(DEFAULT_FALL);
     roll.setColorMode(colourCombo.index ? 'stereo' : 'pitch');
     roll.setPercussion(el.percussion.classList.contains('on'));
@@ -390,6 +428,20 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
     }
     fail(entry, message);
   }
+}
+
+// An audio entry in a mode that draws without an analysis (setup.js): it plays the decoded sound while the mode makes
+// the roll. A failure is thrown on, to selectEntry.
+async function drawWith(mode, entry, mine, { pcm, rate, decoded, ok, error }) {
+  startPlayer(pcm, rate, Math.min(decoded, setup.maxSeconds), decoded, ok, error);
+  el['analysing-text'].textContent = 'Drawing the notes…';
+  el['analysing-note'].textContent = '';
+  const made = await mode.draw(entry, { pcm, rate });
+  if (mine !== token) { made?.destroy?.(); return; }
+  roll = made.createRoll(el.roll);
+  roll.setFall(DEFAULT_FALL);
+  dirty = true;
+  setPhase(phase === 'ended' ? 'ended' : 'ready');
 }
 
 // A MIDI file through setup.openMidi: it plays the sound that returns and draws with the roll it makes.
@@ -421,6 +473,7 @@ function stopAnalysis(mine, entry) {
   if (mine !== token || !job) return;
   reset();
   current = null;
+  try { setup.onEntry?.(null); } catch (e) { console.error(e); }
   renderList();
   setStatus(`Stopped finding notes in ${entry.name}`);
   setPhase('idle');
