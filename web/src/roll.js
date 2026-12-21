@@ -2,7 +2,7 @@
 // The grid becomes one small texture (a column per key, a row per 10 ms); each frame draws the visible slice of it
 // into a lane per key, then the keyboard with its lit keys. shownLevel, the 0.5 floor and 0.04 edge come from
 // src/spectrogram.hpp; colours and proportions from shapes.hpp.
-import { FallingView, BLACK_KEY_SHARE, C, isBlack, clamp, mix, hsl } from './falling.js';
+import { FallingView, BLACK_KEY_SHARE, isBlack, clamp, mix, hsl } from './falling.js';
 
 const SHOWN_FLOOR = 0.5, SHOWN_EDGE = 0.04, ONSET_ROWS = 4, PERCUSSION_RANGE_LEVEL = 96;
 const REPLICATE = 3; // Texture columns per key, so each key samples one flat colour.
@@ -112,8 +112,12 @@ export class Roll extends FallingView {
     const first = Math.floor(top / SLICE);
     if (bottom <= (first + 1) * SLICE) return { image: tex.slices[first], base: first * SLICE };
     const key = `${top}:${bottom}`;
-    if (this.window?.tex !== tex || this.window.key !== key) {
-      const canvas = (this.window?.canvas) || document.createElement('canvas');
+    // A few are kept, as a repeat preview draws more than one span a frame.
+    this.windows ??= [];
+    const kept = this.windows.findIndex(w => w.tex === tex && w.key === key);
+    if (kept >= 0) { this.window = this.windows[kept]; return { image: this.window.canvas, base: top }; }
+    {
+      const canvas = this.windows.length >= 3 ? this.windows.shift().canvas : document.createElement('canvas');
       canvas.width = tex.W; canvas.height = bottom - top; // Also clears it.
       const x = canvas.getContext('2d');
       x.imageSmoothingEnabled = false;
@@ -122,6 +126,7 @@ export class Roll extends FallingView {
         x.drawImage(tex.slices[i], 0, a - i * SLICE, tex.W, b - a, 0, a - top, tex.W, b - a);
       }
       this.window = { canvas, tex, key };
+      this.windows.push(this.window);
     }
     return { image: this.window.canvas, base: top };
   }
@@ -160,26 +165,27 @@ export class Roll extends FallingView {
   }
 
   render(view) {
-    const x = this.ctx, g = this.g, dpr = this.dpr, hit = this.hitY, pps = this.pps;
+    const x = this.ctx, dpr = this.dpr;
     x.setTransform(1, 0, 0, 1, 0, 0);
     x.drawImage(this.staticLayer, 0, 0);
     x.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // A line a second (every fifth stronger) to follow, since the sound has no beat of its own.
-    const dense = pps < 14;
-    for (let s = Math.ceil(view); s <= view + this.fall; s++) {
-      const strong = s % 5 === 0;
-      if (!strong && dense) continue;
-      x.fillStyle = strong ? C.bar : C.beat;
-      x.fillRect(0, hit - (s - view) * pps - 0.5, this.w, 1);
-    }
+    // A line a second (every fifth stronger) to follow, since the sound has no beat of its own, and the loop; then the
+    // bars. With Repeat on, past the repeat point the repeated span comes again (spans() in falling.js).
+    const tex = this.#texture(this.colorMode), spans = this.spans(view);
+    for (const span of spans) this.drawGuides(x, view, span, { lines: true });
+    for (const span of spans) this.#bars(x, tex, view, span);
+    this.drawFade(x);
+    this.drawKeyboard(x, this.#lit(view));
+  }
 
-    // The bars: the visible slice of the texture, a lane per key. Past the stream's end there is nothing.
-    const tex = this.#texture(this.colorMode);
-    const u0 = view / g.hop + 0.5, u1 = (view + this.fall) / g.hop + 0.5;
-    const s0 = clamp(u0, 0, g.rows), s1 = clamp(u1, 0, g.rows);
+  // The bars of one span: the visible slice of the texture, a lane per key. Past the stream's end there is nothing.
+  #bars(x, tex, view, span) {
+    const g = this.g;
+    const t0 = Math.max(span.first, (view - span.offset) / span.scale), t1 = Math.min(span.last, (view + this.fall - span.offset) / span.scale);
+    const s0 = clamp(t0 / g.hop + 0.5, 0, g.rows), s1 = clamp(t1 / g.hop + 0.5, 0, g.rows);
     if (s1 > s0) {
-      const yBottom = hit - ((s0 - 0.5) * g.hop - view) * pps, yTop = hit - ((s1 - 0.5) * g.hop - view) * pps;
+      const yBottom = this.spanY(span, (s0 - 0.5) * g.hop, view), yTop = this.spanY(span, (s1 - 0.5) * g.hop, view);
       const trim = this.whiteW * BLACK_KEY_SHARE / 2;
       // The rows drawn and two more on each side, so smoothing reads the same neighbours as from one whole texture.
       const { image, base } = this.#rows(tex, Math.max(0, Math.floor(g.rows - s1) - 2), Math.min(g.rows, Math.ceil(g.rows - s0) + 2));
@@ -193,7 +199,5 @@ export class Roll extends FallingView {
         x.drawImage(image, (k - g.keyBase) * REPLICATE + 1, g.rows - s1 - base, 1, s1 - s0, left, yTop, right - left, yBottom - yTop);
       }
     }
-    this.drawFade(x);
-    this.drawKeyboard(x, this.#lit(view));
   }
 }

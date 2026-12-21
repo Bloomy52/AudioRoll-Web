@@ -284,6 +284,7 @@ function describe() {
   if (entry.set) parts.push(entry.set);
   if (player) {
     parts.push(hz(facts.rate), `${facts.channels} ${facts.channels === 1 ? 'channel' : 'channels'}`, clock(player.duration));
+    if (player.loop) parts.push(`loops ${clock(player.loop.start)} to ${clock(player.loop.end)}`);
     if (truncated) parts.push(`first ${Math.round(clipSeconds)} s of the file`);
   }
   // Sidecars the app would use; the demo says they were found rather than dropping them silently.
@@ -385,7 +386,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
   el['busy-text'].textContent = `Loading ${entry.name}…`;
   setPhase('loading');
   try {
-    const { pcm, rate, channels, tracks: found } = await decode(entry.file, setup.maxSeconds, pick);
+    const { pcm, rate, channels, tracks: found, loop } = await decode(entry.file, setup.maxSeconds, pick);
     if (mine !== token) return;
     const decoded = pcm.length / 2 / rate;
     if (decoded < 1) throw new DecodeError('That clip is too short to show. Try a longer one.');
@@ -396,7 +397,7 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       ok = `${what} be decoded in the web demo, so this is ${trackLabel(pick.track, found[pick.track])}.`;
     }
     renderPickers();
-    if (mode.draw) return await drawWith(mode, entry, mine, { pcm, rate, decoded, ok, error });
+    if (mode.draw) return await drawWith(mode, entry, mine, { pcm, rate, loop, decoded, ok, error });
     const input = await setup.analysisInput?.(entry, mode) ?? null;
     if (mine !== token) return;
     el['analysing-text'].textContent = 'Finding notes…';
@@ -405,21 +406,22 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
       if (mine !== token) return;
       // The clip length is known once the device is timed: playback starts being available then, as in the app,
       // where the sound plays while its analysis runs.
-      startPlayer(pcm, rate, clip, decoded, ok, error);
+      startPlayer(pcm, rate, clip, decoded, ok, error, loop);
       el['analysing-note'].textContent = seconds >= 3 ? `About ${Math.round(seconds)} seconds on this device` : '';
       report({ phase: 'estimate', seconds, clipSeconds: clip });
-    }, mode, input);
+    }, mode, input, loop);
     report({ phase: 'start', name: entry.name, mode: mode.id, seconds: decoded, cancel: () => stopAnalysis(mine, entry) });
     const result = await job.promise;
     if (mine !== token) return;
     job = null;
     report({ phase: 'done', seconds: result.measured / 1000, clipSeconds: result.clipSeconds });
-    if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded, ok, error);
+    if (!player) startPlayer(pcm, rate, result.clipSeconds, decoded, ok, error, loop);
     console.info(`[audioroll] ${rate} Hz, analysis ${result.measured.toFixed(0)} ms for ${result.clipSeconds.toFixed(1)} s, wasm heap ${result.heapMB} MB`);
     roll = setup.createRoll(el.roll, result.grid, mode.id);
     roll.setFall(DEFAULT_FALL);
     roll.setColorMode(colourCombo.index ? 'stereo' : 'pitch');
     roll.setPercussion(el.percussion.classList.contains('on'));
+    showLoop();
     dirty = true;
     setPhase(phase === 'ended' ? 'ended' : 'ready');
   } catch (e) {
@@ -439,14 +441,15 @@ async function selectEntry(scene, id, { pick = FIRST, back = null, ok = '', fail
 
 // An audio entry in a mode that draws without an analysis (setup.js): it plays the decoded sound while the mode makes
 // the roll. A failure is thrown on, to selectEntry.
-async function drawWith(mode, entry, mine, { pcm, rate, decoded, ok, error }) {
-  startPlayer(pcm, rate, Math.min(decoded, setup.maxSeconds), decoded, ok, error);
+async function drawWith(mode, entry, mine, { pcm, rate, loop, decoded, ok, error }) {
+  startPlayer(pcm, rate, Math.min(decoded, setup.maxSeconds), decoded, ok, error, loop);
   el['analysing-text'].textContent = 'Drawing the notes…';
   el['analysing-note'].textContent = '';
-  const made = await mode.draw(entry, { pcm, rate });
+  const made = await mode.draw(entry, { pcm, rate, loop: player.loop });
   if (mine !== token) { made?.destroy?.(); return; }
   roll = made.createRoll(el.roll);
   roll.setFall(DEFAULT_FALL);
+  showLoop();
   dirty = true;
   setPhase(phase === 'ended' ? 'ended' : 'ready');
 }
@@ -465,6 +468,7 @@ async function openMidi(entry, mine) {
     const seconds = sound.pcm.length / 2 / sound.rate;
     startPlayer(sound.pcm, sound.rate, Math.min(seconds, setup.maxSeconds), seconds);
     roll = sound.createRoll(el.roll);
+    showLoop();
     roll.setFall(DEFAULT_FALL);
     dirty = true;
     setPhase('ready');
@@ -486,19 +490,22 @@ function stopAnalysis(mine, entry) {
   setPhase('idle');
 }
 
-function startPlayer(pcm, rate, clip, decoded, status = '', error = false) {
+// `loop` is the sound's loop in frames, or null; one that runs past the clip is left out, as the clip cannot play it.
+// Where the page caps how much is played, the cap also bounds one listen, however many times a loop goes round.
+function startPlayer(pcm, rate, clip, decoded, status = '', error = false, loop = null) {
   clipSeconds = clip;
   truncated = clipSeconds >= setup.maxSeconds - 0.05 || decoded > clipSeconds + 0.05;
   const trimmed = pcm.slice(0, Math.floor(clipSeconds * rate) * 2);
   peaks = peaksOf(trimmed);
   autoGainDb = playbackGainDb(trimmed, rate);
   clipGain = antiClipGain(trimmed);
-  player = new Player(trimmed, rate, { fadeOut: truncated });
+  const limit = Number.isFinite(setup.maxSeconds) ? Math.max(clipSeconds, setup.minSeconds) : Infinity;
+  player = new Player(trimmed, rate, { fadeOut: truncated, loop, limit });
   player.repeat = repeat;
   player.setVolume(Number(el.volume.value));
   applyLevel();
   player.addEventListener('state', syncTransport);
-  player.addEventListener('ended', () => { if (!repeat && setup.endCard) { setPhase('ended', ''); showEnd(); } });
+  player.addEventListener('ended', () => { if ((!repeat || player.limited) && setup.endCard) { setPhase('ended', ''); showEnd(); } });
   el.scrub.max = String(player.duration); el.scrub.value = '0'; slide(el.scrub);
   el['time-total'].textContent = `of ${clock(player.duration)}`;
   view = 0; lastFrame = 0; dirty = true;
@@ -509,11 +516,20 @@ function startPlayer(pcm, rate, clip, decoded, status = '', error = false) {
 }
 
 function showEnd() {
-  const cap = Math.round(clipSeconds);
-  el['end-title'].textContent = truncated ? `That's ${cap} seconds. Get the full app.` : 'That’s the whole clip. Get the full app.';
-  el['end-note'].textContent = truncated
+  // A listen that reached the page's cap ends as a cut-short clip does, however many times it went round.
+  const capped = truncated || !!player?.limited;
+  const cap = Math.round(player?.limited ? player.limit : clipSeconds);
+  el['end-title'].textContent = capped ? `That's ${cap} seconds. Get the full app.` : 'That’s the whole clip. Get the full app.';
+  el['end-note'].textContent = capped
     ? 'The app analyzes the whole file, with Fast analysis, Acoustic events, MIDI, video export and more.'
     : 'The app adds Fast analysis, Acoustic events, MIDI, and video and WAV export.';
+}
+
+// The sound's loop, and what Repeat plays again (the loop, or the whole sound), or null when it is off: for a roll
+// that draws them (setLoop and setRepeat, both optional; times in seconds).
+function showLoop() {
+  roll?.setLoop?.(player?.loop ?? null);
+  roll?.setRepeat?.(repeat && player ? { start: player.repeatStart, end: player.repeatEnd } : null);
 }
 
 // ---- auto volume (TransportBar's Auto volume toggle) -----------------------------------------------------------
@@ -539,9 +555,13 @@ function frame(now) {
   const before = view;
   if (dragging) view = target;
   else if (player.playing) {
-    // Step by the frame time and lean on the audio clock, so frames move evenly instead of jittering with it.
-    const paced = view + dt, err = target - paced;
-    view = Math.abs(err) > 0.1 ? target : paced + err * (1 - Math.exp(-dt / 0.3));
+    // Step by the frame time and lean on the audio clock, so frames move evenly instead of jittering with it. While
+    // a repeat goes round, both are read round the loop (SpectrumRoll::pacePlayback), so the wrap is not a jump.
+    const paced = view + dt, start = player.repeatStart, end = player.repeatEnd, period = end - start;
+    const round = player.repeat && period > 0 && view >= start && view < end && target >= start && target < end;
+    const err = round ? (target - paced) - period * Math.round((target - paced) / period) : target - paced;
+    const next = paced + err * (1 - Math.exp(-dt / 0.3));
+    view = Math.abs(err) > 0.1 ? target : round ? start + ((((next - start) % period) + period) % period) : next;
   } else view = Math.abs(target - view) < 1e-4 ? target : view + (target - view) * (1 - Math.exp(-dt * 18));
   if (view !== before || dirty) {
     roll?.render(view);
@@ -562,6 +582,13 @@ function drawWaveform() {
   x.clearRect(0, 0, r.width, r.height);
   const progress = player && player.duration > 0 ? Math.min(1, player.position / player.duration) : 0;
   const bar = Math.max(1, step - 1);
+  // Waveform.qml's loop: a tinted span with a bar at each end, under the waveform.
+  const loop = player?.loop;
+  if (loop && player.duration > 0) {
+    const x0 = 6 + w * loop.start / player.duration, x1 = 6 + w * loop.end / player.duration;
+    x.fillStyle = 'rgba(255,138,117,0.12)'; x.fillRect(x0, 6, x1 - x0, h);
+    x.fillStyle = '#ff8a75'; x.fillRect(x0, 6, 3, h); x.fillRect(x1 - 3, 6, 3, h);
+  }
   for (const lit of [false, true]) {
     x.save();
     x.beginPath(); x.rect(6, 6, lit ? w * progress : w, h); x.clip();
@@ -627,6 +654,8 @@ el.again.addEventListener('click', () => { setPhase(roll ? 'ready' : 'analysing'
 el.loop.addEventListener('click', () => {
   repeat = !repeat;
   if (player) player.repeat = repeat;
+  showLoop();
+  dirty = true;
   el.loop.classList.toggle('on', repeat); el.loop.setAttribute('aria-pressed', String(repeat));
 });
 el.percussion.addEventListener('click', () => {
