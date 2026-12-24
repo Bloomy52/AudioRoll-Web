@@ -135,6 +135,8 @@ function renderLibrary() {
   for (const id of ['lib-head', 'search', 'kinds']) el[id].hidden = !loaded;
   el['lib-empty'].hidden = loaded;
   el['tab-export'].disabled = !loaded;
+  // Shown from the start, for its license notices; the Export tab opens only with a library.
+  (loaded ? el.export : el.library).append(el.about);
   if (!loaded) return renderList();
   const all = library.scenes.flatMap(s => s.entries);
   const audio = all.filter(e => e.kind === 'audio').length, midi = all.length - audio;

@@ -53,8 +53,13 @@
       <div class="nothing dim" id="nothing" hidden>Nothing matches</div>
       <div class="lib-empty dim" id="lib-empty">
         <p>Open a folder of audio and MIDI files, or open any compatible audio or MIDI file.</p>
-        <p class="small">The web demo listens to the first <span class="min-seconds">30</span> seconds of a file, on your device. Nothing is uploaded, and there are no cookies or analytics.</p>
-        <p class="small">Uses <a href="https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5" rel="noopener">FFmpeg</a> (LGPL 2.1 or later) · <a href="THIRD-PARTY-LICENSES.txt">Third-party licenses</a></p>
+      </div>
+      <!-- Here until a library is open, then at the end of the Export panel (main.js). -->
+      <div class="card about" id="about">
+        <div class="card-title">This demo</div>
+        <p class="dim">It listens to the first <span class="min-seconds">30</span> seconds of a file in Detailed notes, on your device. Nothing is uploaded, and there are no cookies or analytics.</p>
+        <p class="dim">Uses <a href="https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5" rel="noopener">FFmpeg</a>, licensed under LGPL 2.1 or later. <a href="THIRD-PARTY-LICENSES.txt">Third-party licenses</a></p>
+        <p class="dim">Free software, <a href="LICENSE.txt">GPLv3</a>. <a id="demo-source" rel="noopener">Demo source</a> · <a id="releases" rel="noopener">Releases</a> · AudioRoll <a id="core-version" rel="noopener"></a></p>
       </div>
     </section>
 
@@ -80,12 +85,6 @@
         <button class="pill tall" type="button" disabled>Render WAV…</button>
       </div>
       <div class="divider"></div>
-      <div class="card about">
-        <div class="card-title">This demo</div>
-        <p class="dim">It listens to the first <span class="min-seconds">30</span> seconds of a file in Detailed notes, on your device. Nothing is uploaded, and there are no cookies or analytics.</p>
-        <p class="dim">Uses <a href="https://github.com/FFmpeg/FFmpeg/tree/74e4393595cf2b5857f0da925c4e0dd74ea306e5" rel="noopener">FFmpeg</a>, licensed under LGPL 2.1 or later. <a href="THIRD-PARTY-LICENSES.txt">Third-party licenses</a></p>
-        <p class="dim">Free software, <a href="LICENSE.txt">GPLv3</a>. <a id="demo-source" rel="noopener">Demo source</a> · <a id="releases" rel="noopener">Releases</a> · AudioRoll <a id="core-version" rel="noopener"></a></p>
-      </div>
     </section>
 
     <div class="status" id="status-line"><i class="dot" id="status-dot" hidden></i><span id="status"></span><span class="notices" id="notices" tabindex="0">1 notice</span></div>
