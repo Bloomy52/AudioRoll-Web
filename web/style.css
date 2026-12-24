@@ -70,7 +70,12 @@ p { margin: 0; }
 .card-title { font: 600 18px/1.2 var(--display); }
 .card p { line-height: 1.15; }
 .card .locked { color: var(--marigold); }
-.card.about p { font-size: 12px; line-height: 1.35; }
+/* The demo's own: credits and licenses, opened from the status line */
+.about { width: min(400px, calc(100vw - 32px)); padding: 0; border: 1px solid var(--divider); border-radius: var(--radius); background: var(--surface); color: var(--fg); }
+.about::backdrop { background: rgb(16 26 82 / .75); }
+.about .card { padding: 18px; }
+.about p { font-size: 13px; line-height: 1.4; }
+.about .pill { align-self: flex-end; }
 /* ExportCard's options column when locked: disabled at 45% */
 .options { display: flex; flex-direction: column; gap: 8px; opacity: .45; }
 .opt { display: flex; align-items: center; gap: 8px; }
@@ -85,6 +90,8 @@ p { margin: 0; }
 .status #status { flex: 1; min-width: 0; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 /* Sidebar's "N notices" counter, which the demo uses for its own limits */
 .status .notices { flex: none; margin-left: auto; color: var(--marigold); cursor: default; }
+
+.status .about-open { flex: none; padding: 0; border: 0; background: none; color: var(--fg); text-decoration: underline; cursor: pointer; }
 
 /* Qt Basic ToolTip with Main.qml's palette: square, surface fill, divider edge, padding 6, the system font. It is as wide
    as its text up to 480 px (the app's run to the window's width), and keeps the line breaks it is given. */
