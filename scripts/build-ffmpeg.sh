@@ -5,7 +5,8 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 # shellcheck disable=SC1091
 source scripts/ffmpeg-flags.sh
-if ! command -v emcc >/dev/null; then source "${EMSDK:-$root/.emsdk}/emsdk_env.sh" >/dev/null; fi
+# shellcheck disable=SC1091
+source scripts/emsdk.sh
 emcc --version | head -1
 src=build/ffmpeg-src
 [ -d "$src" ] || git clone --depth 1 --branch "$FFMPEG_TAG" https://github.com/FFmpeg/FFmpeg.git "$src"
