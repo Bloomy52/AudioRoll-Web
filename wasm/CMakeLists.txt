@@ -40,6 +40,9 @@ if(EMSCRIPTEN)
     target_include_directories(decoder PRIVATE ${FF}/include ${CORE})
     target_compile_options(decoder PRIVATE -O3 -flto -fwasm-exceptions)
     target_link_directories(decoder PRIVATE ${FF}/lib)
+    # Linked by name, so CMake does not see the libraries change: name the files, to relink after an FFmpeg rebuild.
+    set_property(TARGET decoder APPEND PROPERTY LINK_DEPENDS
+      ${FF}/lib/libavformat.a ${FF}/lib/libavcodec.a ${FF}/lib/libswresample.a ${FF}/lib/libavutil.a)
     target_link_libraries(decoder PRIVATE avformat avcodec swresample avutil workerfs.js)
     target_link_options(decoder PRIVATE -O3 -flto -fwasm-exceptions
       -sMODULARIZE=1 -sEXPORT_ES6=1 -sENVIRONMENT=worker,node -sEXPORT_NAME=createDecoder

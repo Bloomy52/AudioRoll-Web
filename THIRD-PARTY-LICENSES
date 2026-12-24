@@ -12,12 +12,12 @@ AudioRoll-Web, together with the full license texts, copyright statements, and
 attribution notices required to comply with their licensing obligations.
 
 Summary of components:
-  1. AudioRoll core (vendor/AudioRoll, v1.3.0 at 60a79e8)
+  1. AudioRoll core (vendor/AudioRoll)
      License: GPL-3.0 (same author; see LICENSE)
-     Linked into: web/wasm/analysis.*.wasm
+     Linked into: web/wasm/analysis.*.wasm and web/wasm/decoder.*.wasm
   2. FFmpeg n9.1 (libavformat, libavcodec, libswresample, libavutil)
      License: LGPL-2.1-or-later (plus per-file permissive notices below)
-     Linked into: web/wasm/decoder.*.wasm
+     Linked into: web/wasm/decoder.*.wasm (as a whole GPL-3.0; see Section 2)
   3. Emscripten 7.0.5 runtime and bundled system libraries
      - Emscripten JS runtime & workerfs.js: MIT / UIUC-NCSA (includes Node.js
        src/library_path.js under MIT)
@@ -32,7 +32,7 @@ Summary of components:
 
 Note on excluded components:
   - AudioRoll-Web has no npm/JavaScript package dependencies.
-  - Only vendor/AudioRoll/src/spectrogram.cpp and vendor/AudioRoll/src/rollhints.cpp
+  - Only spectrogram.cpp, rollhints.cpp and wav.cpp from vendor/AudioRoll/src/
     are compiled into AudioRoll-Web (see wasm/CMakeLists.txt). Other AudioRoll
     components such as basic_pitch.cpp, basic_pitch_coreml.mm, and Spotify's
     Basic Pitch model weights (src/models/basic_pitch/) are NOT compiled or
@@ -45,16 +45,19 @@ Note on excluded components:
 ================================================================================
 
 Source: https://github.com/Bloomy52/AudioRoll
-Version in current build: 1.3.0
-Commit in current build:  60a79e85a9ff8bdd1a2883fcad2f25cbd0d29662
-(Tracked by submodule vendor/AudioRoll on branch main; scripts/build-wasm.sh
-records the exact version and commit in web/wasm/build.js.)
+Version and commit: the commit of the submodule vendor/AudioRoll.
+scripts/build-wasm.sh records both in web/wasm/build.js, and the demo's "This
+demo" card shows them, linked to that commit's source.
 
 Files compiled into web/wasm/analysis.*.wasm:
   - vendor/AudioRoll/src/spectrogram.cpp
   - vendor/AudioRoll/src/rollhints.cpp
   (plus headers: spectrogram.hpp, rollhints.hpp, analysis_dsp.hpp, audio.hpp,
    aer.hpp, basic_pitch.hpp)
+
+Files compiled into web/wasm/decoder.*.wasm:
+  - vendor/AudioRoll/src/wav.cpp
+  (plus headers: wav.hpp, audio.hpp, error.hpp, level.hpp)
 
 License: GNU General Public License v3.0
 Copyright (C) 2026 Louie Bloomberg
@@ -84,12 +87,20 @@ Build configuration (scripts/ffmpeg-flags.sh, scripts/build-ffmpeg.sh):
 
 Relinking and Corresponding Source (LGPL v2.1, Section 6):
   FFmpeg's static libraries are linked into web/wasm/decoder.*.wasm. To modify
-  FFmpeg and relink the decoder module, run:
-    ./scripts/build-ffmpeg.sh
-    ./scripts/build-wasm.sh
-  (The build scripts and wasm/decoder.c are included in this repository.)
+  FFmpeg and relink the decoder module, get the source of AudioRoll-Web from
+  https://github.com/Bloomy52/AudioRoll-Web and run:
+    ./scripts/build-ffmpeg.sh    (clones FFmpeg into build/ffmpeg-src, builds it)
+  Change the source in build/ffmpeg-src, then run:
+    ./scripts/build-ffmpeg.sh    (rebuilds it with your changes)
+    ./scripts/build-wasm.sh      (relinks the decoder)
+  (The build scripts, wasm/decoder.c and wasm/loops.cpp are in that repository.)
 
-In combination, FFmpeg as built here is licensed under the GNU Lesser General
+FFmpeg is used unmodified. The decoder module also contains GPL-3.0 code
+(wasm/decoder.c, wasm/loops.cpp and AudioRoll's wav.cpp), so decoder.*.wasm as a
+whole is distributed under the GPL v3.0. FFmpeg's own code in it remains under
+the license below.
+
+FFmpeg as built here is licensed under the GNU Lesser General
 Public License, version 2.1 or later (LGPL v2.1+). Individual source and header
 files compiled into the FFmpeg static libraries also carry the additional
 permissive licenses and attribution notices reproduced in Sections 2.2–2.9.

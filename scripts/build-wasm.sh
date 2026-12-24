@@ -5,16 +5,8 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$root"
 
-if ! command -v emcc >/dev/null; then
-  sdk="${EMSDK:-$root/.emsdk}"
-  if [ ! -d "$sdk" ]; then
-    git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$sdk"
-    "$sdk/emsdk" install latest
-    "$sdk/emsdk" activate latest
-  fi
-  # shellcheck disable=SC1091
-  source "$sdk/emsdk_env.sh" >/dev/null
-fi
+# shellcheck disable=SC1091
+source scripts/emsdk.sh
 emcc --version | head -1
 
 git submodule update --init --depth 1 vendor/AudioRoll
@@ -43,5 +35,8 @@ cat > web/wasm/build.js <<EOF
 export const CORE_VERSION = '$core_version';
 export const CORE_COMMIT = '$core_commit';
 EOF
+# The site hands out the .wasm files, so it carries their licences too. As .txt, so that a browser shows them.
+cp LICENSE web/LICENSE.txt
+cp THIRD-PARTY-LICENSES web/THIRD-PARTY-LICENSES.txt
 echo "AudioRoll core $core_version at ${core_commit:0:7}"
 ls -l web/wasm

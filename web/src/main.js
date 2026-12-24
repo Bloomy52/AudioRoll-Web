@@ -30,6 +30,10 @@ for (const id of ['get-app', 'end-get', 'empty-get', 'releases']) el[id].href = 
 el.notices.hidden = !setup.notices.length;
 setTip(el.notices, setup.notices.join('\n'));
 el['demo-source'].href = REPO_URL;
+// The credits and licenses, reachable at any time. A click outside the card lands on the dialog itself; Esc is built in.
+el['about-open'].addEventListener('click', () => el.about.showModal());
+el['about-close'].addEventListener('click', () => el.about.close());
+el.about.addEventListener('click', e => { if (e.target === el.about) el.about.close(); });
 el['open-file'].textContent = mac ? 'Open file ⌘O' : 'Open file';
 setTip(el['open-file'], mac ? '' : 'Ctrl+O');
 el['open-folder'].textContent = mac ? 'Open folder ⇧⌘O' : 'Open folder';
@@ -198,6 +202,7 @@ for (const b of el.kinds.children) b.addEventListener('click', () => { kindFilte
 
 function openLibrary(lib, label) {
   if (!lib || lib.empty) { setStatus(`Could not open ${label}: no supported audio or MIDI files were found in this folder`, true); return; }
+  el.about.close();
   reset();
   library = lib; sceneFilter = -1; kindFilter = ''; textFilter = ''; el.search.value = ''; current = null;
   try { setup.onEntry?.(null); } catch (e) { console.error(e); }
@@ -696,7 +701,7 @@ window.addEventListener('keydown', e => {
   const mod = mac ? e.metaKey : e.ctrlKey;
   if (mod && e.code === 'KeyO') { e.preventDefault(); (e.shiftKey ? el.folder : el.file).click(); return; }
   const typing = e.target instanceof HTMLInputElement && e.target.type !== 'range';
-  if (typing || !player || e.target.closest?.('.combo')) return;
+  if (typing || el.about.open || !player || e.target.closest?.('.combo')) return;
   if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
   else if (e.code === 'ArrowLeft' && e.target === document.body) player.seek(player.position - 5);
   else if (e.code === 'ArrowRight' && e.target === document.body) player.seek(player.position + 5);

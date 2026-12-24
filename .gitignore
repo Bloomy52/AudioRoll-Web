@@ -298,6 +298,8 @@ CMakeUserPresets.json
 ### AudioRoll-Web
 .emsdk/
 web/wasm/
+web/LICENSE.txt
+web/THIRD-PARTY-LICENSES.txt
 tests/tmp/
 .DS_Store
 !scripts/build-*.sh
